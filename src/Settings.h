@@ -1,0 +1,72 @@
+#pragma once
+// Settings (INI), constants and the selected-actor list. Implemented in main.cpp.
+
+namespace DCF
+{
+
+	inline constexpr auto kVersionText = "1.0.0 (release)";
+	inline constexpr std::uint32_t kCosaveID = 'DCFX';
+	inline constexpr std::uint32_t kRecordSelected = 'SELA';
+	inline constexpr std::uint32_t kRecordVersion = 1;
+
+	// ---------------------------------------------------------------- settings
+
+	struct Settings
+	{
+		int   mode = 1;  // 0 = player only, 1 = player + selected actors, 2 = all loaded actors
+		bool  includePlayer = true;
+		bool  cullEnabled = true;
+		bool  inflateEnabled = true;
+		bool  matchBones = true;      // only use body parts weighted to the same bones as the piece
+		bool  watchRebuilds = true;   // redo shapes another mod rebuilds later (e.g. body morph updates)
+		int   torsoMode = 0;          // Auto shapes: 0 = hide the body under them, 1 = push them out (INI key TorsoMode)
+		float coverDistance = 3.0f;   // max gap between body and torso piece to count as covered
+		float cullMargin = 2.0f;      // body kept visible this far inside the cover's edges
+		float clearance = 0.25f;      // inflated pieces are kept this far above the body
+		float inflateSearch = 4.0f;   // only pieces within this distance of the body are fixed
+		float smoothRadius = 1.5f;    // falloff of the push around fixed areas
+		float maxPush = 4.0f;         // largest allowed push
+		float maxDepth = 1.5f;        // body poking further through than this is left alone
+		bool  handsFeetSeparate = true;  // vertices on hand/finger/foot/toe bones use their own limits
+		float hfClearance = 0.10f;
+		float hfMaxPush = 0.50f;
+		float hfMaxDepth = 0.50f;
+		bool  alphaPush = true;       // Auto in hide mode: see-through shapes are pushed out instead of hiding the body
+		bool  morphRefresh = true;    // recompute after body morph changes (OBody, RaceMenu sliders, other morph mods)
+		float morphDelay = 1.0f;      // seconds after the last morph update
+		float postLoadDelay = 5.0f;   // seconds after a save is loaded before the one-time full refresh (0 = off)
+		int   hotkey = 0x42;          // F8 (DirectInput scan code)
+		std::string bodyNames = "3BA,BaseShape,CBBE,UBE,BHUNP,Body";
+		std::string ignoreNames = "cape,cloak,hair,virtual,collar";
+		std::string excludeSlots = "35,36,42";  // amulet, ring, circlet: Off in Auto mode
+		float limbCoverDistance = 1.5f;  // arms and legs: pieces must sit closer than this to hide them
+		float gapMargin = 1.0f;          // extra edge margin per unit of gap between piece and body
+		int   pushStyle = 0;             // 0 = follow the body closely, 1 = even (smooth, shape kept)
+		std::string highlightColor = "00E5FF";  // glow colour (RRGGBB) for the Equipped armor page
+		std::string highlightSource;            // effect shader to copy: EditorID or Plugin.esp|LocalID; empty = try a few vanilla ones
+	};
+
+	extern Settings              g_cfg;
+	extern std::mutex            g_cfgLock;
+	extern std::filesystem::path g_iniPath;
+
+	std::vector<std::string> SplitNames(const std::string& a_list);
+
+	bool NameMatches(std::string_view a_name, const std::vector<std::string>& a_tokens);
+
+	std::string IniGet(const char* a_key, const std::string& a_def);
+
+	void IniSet(const char* a_key, const std::string& a_value);
+
+	void LoadSettings();
+
+	void SaveSettings();
+
+	Settings CopySettings();
+
+	// ---------------------------------------------------------------- selected actors
+
+	extern std::mutex                   g_selLock;
+	extern std::set<RE::FormID>         g_selected;
+	extern std::map<RE::FormID, std::string> g_status;
+}

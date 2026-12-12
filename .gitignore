@@ -1,0 +1,23 @@
+# build output
+/build*/
+/out/
+*.obj
+*.pch
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+
+# CommonLibSSE-NG checkout (not tracked)
+/extern/
+
+# local working copies and machine-specific paths
+/build-paths.bat
+/backups/
+
+# IDE
+.vs/
+.vscode/
+*.user
+CMakeUserPresets.json
