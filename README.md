@@ -27,6 +27,8 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
 - [Shared settings file format](#shared-settings-file-format)
 - [Compatibility](#compatibility)
 - [Troubleshooting](#troubleshooting)
+- [Credits](#credits)
+- [License](#license)
 - [Version history](#version-history)
 
 ---
@@ -351,6 +353,17 @@ All fields are optional; anything missing uses the default.
 | Nothing happens for an NPC | Check *Who is affected*, or aim at them and press the toggle key. |
 | A mask doesn't apply | The worn body is a different shape name or build from the one it was painted on – the log says so, and the Edit button shows masks stored for other builds. Paint one for the current body; the others are kept. |
 | Shared settings don't apply | Check that this save doesn't have its own settings for the piece (label says `this save`) – use **Use shared settings**. |
+
+---
+
+## Credits
+
+- [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) by QTR-Modding – the plugin's menus and mask painter window use its API. Its API header, [`src/API/SKSEMenuFramework.h`](src/API/SKSEMenuFramework.h) (from [SKSE-Menu-Framework-3-API](https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API)), is included without changes under the GNU Lesser General Public License v2.1 – see [`src/API/SKSEMenuFramework.LICENSE`](src/API/SKSEMenuFramework.LICENSE).
+- [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) – reverse-engineered Skyrim and SKSE library.
+
+## License
+
+Dynamic Clipping Fix is licensed under the GNU General Public License v3.0 – see [`LICENSE`](LICENSE). The bundled SKSE Menu Framework header keeps its own license (LGPL v2.1).
 
 ---
 
