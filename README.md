@@ -29,7 +29,6 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
 - [Troubleshooting](#troubleshooting)
 - [Credits](#credits)
 - [License](#license)
-- [Version history](#version-history)
 
 ---
 
