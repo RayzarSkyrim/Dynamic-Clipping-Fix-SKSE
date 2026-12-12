@@ -366,18 +366,3 @@ All fields are optional; anything missing uses the default.
 Dynamic Clipping Fix is licensed under the GNU General Public License v3.0 – see [`LICENSE`](LICENSE). The bundled SKSE Menu Framework header keeps its own license (LGPL v2.1).
 
 ---
-
-## Version history
-
-**1.0.0 (release)**
-
-First public build. Includes:
-
-- Body culling and armor push-out in the bind pose, with body morph support and cached results.
-- Per-armor and per-shape modes (Auto / Hide body / Push out / Off) and on/off toggles.
-- Shared JSON settings with per-save co-save overrides; base-armor fallback for enchanted and tempered items.
-- Glow highlight for pieces and shapes, with a button to remove all glows at once.
-- Keep-visible mask painter: own resizable window, shaded/wireframe view, culled-area view, armor overlay, mirroring, undo, simple posing; masks stored per body shape name and body build.
-- Separate push limits for hands and feet; jewelry slots excluded by default.
-- Idle camera held while the menu or painter is open.
-- One-time refresh of all handled actors a few seconds after loading a save.
