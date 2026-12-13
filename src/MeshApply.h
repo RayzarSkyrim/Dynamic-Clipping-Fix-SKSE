@@ -62,6 +62,13 @@ namespace DCF
 
 	void Bury(const RE::NiPointer<RE::NiSkinPartition>& a_part);
 
+	// Groups the vertex blocks by GPU buffer and returns one block per buffer to upload. Partitions
+	// that keep their own full CPU copy of the vertices but draw from one shared GPU buffer get a
+	// single push per vertex, written into every copy: the push of a copy whose partition draws the
+	// vertex wins (the largest if several do). Blocks with partition-local vertices that share a
+	// buffer are refused.
+	bool UnifySharedCopies(RE::NiSkinPartition* a_part, const Layout& a_l, std::vector<Vec>* a_push, std::vector<const Block*>& a_uploads, std::string& a_why);
+
 	// Builds a modified deep copy of the mesh's base partition and attaches it.
 	bool ApplyMesh(Mesh& a_m, float a_maxPush, std::string& a_why);
 

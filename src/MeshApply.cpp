@@ -100,6 +100,77 @@ namespace DCF
 		return ok;
 	}
 
+	bool UnifySharedCopies(RE::NiSkinPartition* a_part, const Layout& a_l, std::vector<Vec>* a_push, std::vector<const Block*>& a_uploads, std::string& a_why)
+	{
+		a_uploads.clear();
+		std::vector<std::vector<const Block*>> groups;
+		{
+			std::unordered_map<RE::ID3D11Buffer*, std::size_t> index;
+			for (auto& blk : a_l.blocks) {
+				auto [it, inserted] = index.try_emplace(blk.vertexBuffer, groups.size());
+				if (inserted) {
+					groups.emplace_back();
+				}
+				groups[it->second].push_back(&blk);
+			}
+		}
+		for (auto& g : groups) {
+			a_uploads.push_back(g.front());
+			if (g.size() < 2) {
+				continue;
+			}
+			std::vector<const Block*> copies;  // distinct CPU copies drawing from this buffer
+			for (auto* b : g) {
+				if (b->localIndices || b->count != g.front()->count) {
+					a_why = "vertex buffer shared by different blocks";
+					return false;
+				}
+				if (std::none_of(copies.begin(), copies.end(), [&](const Block* c) { return c->raw == b->raw; })) {
+					copies.push_back(b);
+				}
+			}
+			if (copies.size() < 2 || !a_push) {
+				continue;
+			}
+			const std::uint32_t count = g.front()->count;
+			std::vector<std::vector<bool>> drawn(copies.size(), std::vector<bool>(count, false));
+			for (std::size_t c = 0; c < copies.size(); ++c) {
+				for (auto* b : g) {
+					if (b->raw != copies[c]->raw) {
+						continue;
+					}
+					auto& part = a_part->partitions[b->partition];
+					for (std::uint32_t t = 0; t < part.triangles * 3u; ++t) {
+						const auto v = part.buffData->rawIndexData[t];
+						if (v < count) {
+							drawn[c][v] = true;
+						}
+					}
+				}
+			}
+			auto& push = *a_push;
+			for (std::uint32_t i = 0; i < count; ++i) {
+				Vec   best{};
+				bool  bestDrawn = false;
+				float bestLen = -1.0f;
+				for (std::size_t c = 0; c < copies.size(); ++c) {
+					const Vec&  d = push[copies[c]->offset + i];
+					const float len = d.Dot(d);
+					const bool  dr = drawn[c][i];
+					if ((dr && !bestDrawn) || (dr == bestDrawn && len > bestLen)) {
+						best = d;
+						bestDrawn = dr;
+						bestLen = len;
+					}
+				}
+				for (auto* b : g) {
+					push[b->offset + i] = best;
+				}
+			}
+		}
+		return true;
+	}
+
 	// Builds a modified deep copy of the mesh's base partition and attaches it.
 	bool ApplyMesh(Mesh& a_m, float a_maxPush, std::string& a_why)
 	{
@@ -175,28 +246,28 @@ namespace DCF
 					if (!std::isfinite(len)) {
 						continue;
 					}
-					if (len > cap) {
-						ld = ld * (cap / len);
+					a_m.localPush[mi] = len > cap ? ld * (cap / len) : ld;
+				}
+			}
+			std::vector<const Block*> uploads;
+			if (!UnifySharedCopies(copy, L, &a_m.localPush, uploads, a_why)) {
+				return false;
+			}
+			for (auto& blk : L.blocks) {
+				for (std::uint32_t l = 0; l < blk.count; ++l) {
+					const Vec& ld = a_m.localPush[blk.offset + l];
+					if (ld.Dot(ld) <= 0.0f) {
+						continue;
 					}
 					const Vec before = ReadPos(L, blk, l);
 					WritePos(L, blk, l, before + ld);
-					a_m.localPush[mi] = ld;
 					if (a_m.samples.size() < 128) {
 						a_m.samples.push_back({ static_cast<std::uint32_t>(&blk - L.blocks.data()), l, before, ReadPos(L, blk, l) });
 					}
 				}
 			}
-			std::unordered_map<RE::ID3D11Buffer*, const Block*> done;
-			for (auto& blk : L.blocks) {
-				auto [it, inserted] = done.try_emplace(blk.vertexBuffer, &blk);
-				if (!inserted) {
-					if (it->second->raw != blk.raw) {
-						a_why = "vertex buffer shared by different blocks";
-						return false;
-					}
-					continue;
-				}
-				if (!Upload(blk.vertexBuffer, blk.raw, blk.count * L.stride)) {
+			for (auto* blk : uploads) {
+				if (!Upload(blk->vertexBuffer, blk->raw, blk->count * L.stride)) {
 					a_why = "vertex buffer update failed";
 					return false;
 				}
@@ -221,13 +292,9 @@ namespace DCF
 			a_why = "vertex count changed";
 			return false;
 		}
-		std::unordered_map<RE::ID3D11Buffer*, const Block*> owner;
-		for (auto& blk : L.blocks) {
-			auto [it, inserted] = owner.try_emplace(blk.vertexBuffer, &blk);
-			if (!inserted && (blk.localIndices || it->second->localIndices || it->second->count != blk.count)) {
-				a_why = "vertex buffer shared by different blocks";
-				return false;
-			}
+		std::vector<const Block*> uploads;
+		if (!UnifySharedCopies(a_part, L, nullptr, uploads, a_why)) {  // the recorded push is unified already
+			return false;
 		}
 		RenderLock lock;
 		for (auto& blk : L.blocks) {
@@ -238,8 +305,8 @@ namespace DCF
 				}
 			}
 		}
-		for (auto& [buf, blk] : owner) {
-			if (!Upload(buf, blk->raw, blk->count * L.stride)) {
+		for (auto* blk : uploads) {
+			if (!Upload(blk->vertexBuffer, blk->raw, blk->count * L.stride)) {
 				a_why = "vertex buffer update failed";
 				return false;
 			}

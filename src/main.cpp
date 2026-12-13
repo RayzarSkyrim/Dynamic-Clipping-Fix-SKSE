@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.0.0 (release)
+// Dynamic Clipping Fix 1.0.1 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 0, 0 },
+	.Version = REL::Version{ 1, 0, 1, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,

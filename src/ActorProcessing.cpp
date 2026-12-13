@@ -406,14 +406,6 @@ namespace DCF
 			a_why = "vertex count changed";
 			return false;
 		}
-		std::unordered_map<RE::ID3D11Buffer*, const Block*> owner;
-		for (auto& blk : L.blocks) {
-			auto [it, inserted] = owner.try_emplace(blk.vertexBuffer, &blk);
-			if (!inserted && (blk.localIndices || it->second->localIndices || it->second->count != blk.count)) {
-				a_why = "vertex buffer shared by different blocks";
-				return false;
-			}
-		}
 		const float      cap = std::max(a_maxPush * 2.0f, 0.01f);
 		std::vector<Vec> fresh(L.total);
 		for (std::uint32_t mi = 0; mi < L.total; ++mi) {
@@ -428,6 +420,10 @@ namespace DCF
 				continue;
 			}
 			fresh[mi] = len > cap ? ld * (cap / len) : ld;
+		}
+		std::vector<const Block*> uploads;
+		if (!UnifySharedCopies(part, L, &fresh, uploads, a_why)) {
+			return false;
 		}
 		std::vector<PushSample> samples;
 		RenderLock              lock;
@@ -446,8 +442,8 @@ namespace DCF
 				}
 			}
 		}
-		for (auto& [buf, blk] : owner) {
-			if (!Upload(buf, blk->raw, blk->count * L.stride)) {
+		for (auto* blk : uploads) {
+			if (!Upload(blk->vertexBuffer, blk->raw, blk->count * L.stride)) {
 				a_why = "vertex buffer update failed";
 				return false;
 			}
