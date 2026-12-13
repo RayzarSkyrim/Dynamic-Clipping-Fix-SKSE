@@ -103,7 +103,7 @@
     "{} body triangles hidden, {} vertices pushed out ({} shapes)": "体の三角形 {} 個を非表示、頂点 {} 個を押し出し（シェイプ {} 個）",
     "({} failed - see log)": "（{} 個失敗 - ログを参照）",
     "Language": "言語",
-    "Language of this mod's menus. Files are read from\nData/SKSE/Plugins/Translations/DynamicClippingFix.\nThe section names in the menu list change after restarting the game.": "このMODのメニューの言語です。ファイルは\nData/SKSE/Plugins/Translations/DynamicClippingFix から読み込まれます。\nメニュー一覧のセクション名はゲームの再起動後に変わります。",
+    "Language of this mod's menus. Every .json file in\nData/SKSE/Plugins/Translations/DynamicClippingFix is listed; the folder is read again\neach time this list is opened. The section names in the menu list change after restarting the game.": "このMODのメニューの言語です。\nData/SKSE/Plugins/Translations/DynamicClippingFix 内のすべての .json ファイルが一覧に表示され、\nこの一覧を開くたびにフォルダーを読み直します。メニュー一覧のセクション名はゲームの再起動後に変わります。",
     "Hide the body under pieces (culling)": "パーツの下の体を非表示（カリング）",
     "Push pieces out of the body": "パーツを体の外へ押し出す",
     "Outfit shapes in Auto mode (all slots)": "「自動」モードの衣装シェイプ（全スロット）",

@@ -12,11 +12,14 @@ namespace DCF
 			std::string name;  // shown in the Language list ("日本語")
 		};
 
-		// Reads every language file. Call once before the menu is registered.
+		// Reads every *.json in the folder. Call once before the menu is registered.
 		void Load();
 
-		// Built-in English first, then the files found, sorted by name.
-		const std::vector<Language>& Languages();
+		// Reads the folder again: new files are added, changed files re-read, removed files dropped.
+		void Rescan();
+
+		// Built-in English first, then every file found, sorted by name.
+		std::vector<Language> Languages();
 
 		// Switches the language at once (any thread). Unknown codes fall back to English.
 		void Select(const std::string& a_code);

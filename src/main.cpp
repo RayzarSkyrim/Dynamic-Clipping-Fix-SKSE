@@ -245,7 +245,8 @@ namespace DCF
 		void LanguagePicker()
 		{
 			using namespace ImGuiMCP;
-			const auto& langs = I18n::Languages();
+			static bool wasOpen = false;
+			auto        langs = I18n::Languages();
 			const auto  cur = I18n::Current();
 			std::string shown = "English";
 			for (auto& l : langs) {
@@ -254,7 +255,14 @@ namespace DCF
 				}
 			}
 			SetNextItemWidth(220.0f);
-			if (BeginCombo(I18n::L("Language").c_str(), shown.c_str())) {
+			const bool open = BeginCombo(I18n::L("Language").c_str(), shown.c_str());
+			if (open && !wasOpen) {
+				I18n::Rescan();  // pick up translation files added or edited since the last look
+				langs = I18n::Languages();
+				Listing::stale = true;  // an edited file of the current language shows at once
+			}
+			wasOpen = open;
+			if (open) {
 				for (auto& l : langs) {
 					if (Selectable(l.name.c_str(), l.code == cur) && l.code != cur) {
 						I18n::Select(l.code);
@@ -269,7 +277,7 @@ namespace DCF
 				EndCombo();
 			}
 			if (IsItemHovered()) {
-				SetTooltip("%s", I18n::T("Language of this mod's menus. Files are read from\nData/SKSE/Plugins/Translations/DynamicClippingFix.\nThe section names in the menu list change after restarting the game."));
+				SetTooltip("%s", I18n::T("Language of this mod's menus. Every .json file in\nData/SKSE/Plugins/Translations/DynamicClippingFix is listed; the folder is read again\neach time this list is opened. The section names in the menu list change after restarting the game."));
 			}
 		}
 
