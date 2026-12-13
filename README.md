@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.0.0 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.0.1 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -22,6 +22,7 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
   - [Settings page](#settings-page)
   - [Equipped armor page](#equipped-armor-page)
   - [Keep-visible mask painter](#keep-visible-mask-painter)
+- [Translations](#translations)
 - [Where settings are stored](#where-settings-are-stored)
 - [INI reference](#ini-reference)
 - [Shared settings file format](#shared-settings-file-format)
@@ -50,7 +51,11 @@ Install with a mod manager (MO2 or Vortex). The archive contains:
 
 ```
 SKSE/Plugins/DynamicClippingFix.dll
+SKSE/Plugins/Translations/DynamicClippingFix/ja.json
+SKSE/Plugins/Translations/DynamicClippingFix/Template/translation-template.json
 ```
+
+The `Translations` folder is optional: without it the menus are in English. See [Translations](#translations).
 
 `DynamicClippingFix.ini` and `DynamicClippingFix_Overrides.json` are created in `SKSE/Plugins` the first time settings are saved. With MO2 they end up in **Overwrite**. Move them into a mod of their own if you want to keep them tidy.
 
@@ -71,6 +76,14 @@ SKSE/Plugins/DynamicClippingFix.dll
 5. After body morph changes, the plugin waits until the updates stop (1 second by default), then recomputes – only if the morph values actually changed.
 6. A few seconds after a save is loaded (5 by default, adjustable), every handled actor is fully redone once more, after body morphs and late equipment have settled.
 
+**Shapes that are never touched**, whatever their mode, the name lists or the settings files say. They are not listed on the Equipped armor page, and the log names them on each slot's line:
+
+- Shapes without a lighting shader – physics and collision proxies such as `VirtualBody`, `VirtualGround` or SMP `boxfull` shapes, and effect layers.
+- Cum layers added by [Penetration Physics](https://www.nexusmods.com/skyrimspecialedition/mods/172002) (`PPA Fluid [...]`). They are copies of the mesh they cover; pushing them would lift the cum off the skin or the armor.
+- RaceMenu overlays (`... [Ovl0]`, `... [SOvl0]`). RaceMenu normally attaches them outside the worn armor, sharing the body's skin data, so they follow the culling by themselves; this only guards against setups that put them inside an armor.
+
+**Meshes split into partitions:** some outfits keep a separate copy of their vertices for each partition while all partitions draw from one buffer on the graphics card. These are pushed too: each vertex gets one push (from the partition that draws it, the largest if several do), written into every copy.
+
 Jewelry slots (35 amulet, 36 ring, 42 circlet) are left alone in Auto mode by default. Hands and feet have their own, smaller push limits so glove fingers and toe caps don't balloon.
 
 ---
@@ -85,6 +98,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 
 | Setting | What it does |
 |---|---|
+| Language | Language of this mod's menus (see [Translations](#translations)). Takes effect at once and is saved right away. The section names in SKSE Menu Framework's list change after restarting the game. |
 | Hide the body under pieces (culling) | Master switch for hiding body triangles. |
 | Push pieces out of the body | Master switch for pushing armor outward. |
 | Outfit shapes in Auto mode | *Hide the body under them* or *Push them out*. Shapes given their own mode on the Equipped armor page keep it. |
@@ -203,6 +217,48 @@ Open it with **Paint keep-visible mask** (or **Edit keep-visible mask**) on a pi
 
 ---
 
+## Translations
+
+The menus can be shown in other languages. Translations are JSON files in:
+
+```
+Data/SKSE/Plugins/Translations/DynamicClippingFix/
+```
+
+- Every `*.json` file in that folder is a language. Nothing has to be registered: the folder is read again each time the **Language** list is opened, so a new or edited file shows up without restarting.
+- The file name (without `.json`) is the language code saved in the INI (`Language = ja`). `en` is reserved for the built-in English.
+- A Japanese translation (`ja.json`) is included.
+
+**Making a translation**
+
+1. Copy `Template/translation-template.json` into the folder above it and rename it to a language code, for example `de.json`. The `Template` folder itself is not read.
+2. Put the language's own name in `"language"` (for example `"Deutsch"`).
+3. Fill in the strings. Each key is the English text and must stay unchanged; the value is the translation. Empty values are shown in English, so a partial translation works.
+4. Keep every `{}` placeholder and every `\n` line break. `{0}`, `{1}` … can be used to change the order of placeholders.
+5. Save the file as UTF-8.
+
+```json
+{
+  "language": "Deutsch",
+  "strings": {
+    "Settings": "Einstellungen",
+    "Equipped armor": ""
+  }
+}
+```
+
+**Fonts:** the menus are drawn by SKSE Menu Framework, which only has the characters of its chosen font. Languages with other scripts need its matching font enabled, or the text shows as `???`. For Japanese, set this in `SKSE/Plugins/SKSEMenuFramework.ini` (or in its in-game settings) and restart:
+
+```ini
+[Fonts]
+PrimaryFont = Futura Condensed (JA)
+EnableJapanese = true
+```
+
+This uses the Japanese font that comes with the game. The font choice applies to every mod that uses SKSE Menu Framework.
+
+---
+
 ## Where settings are stored
 
 | What | Where | Scope |
@@ -256,6 +312,7 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `MorphUpdateDelay` | `1.00` | 0.2 – 10 seconds |
 | `PostLoadRefreshDelay` | `5.0` | 0 – 30 seconds (0 = off) |
 | `Hotkey` | `0x42` | DirectInput scan code (F8) |
+| `Language` | `en` | language code = translation file name |
 | `BodyShapeNames` | `3BA,BaseShape,CBBE,UBE,BHUNP,Body` | comma separated |
 | `IgnoreShapeNames` | `cape,cloak,hair,virtual,collar` | comma separated |
 | `ExcludeSlots` | `35,36,42` | slot numbers 30–61 |
@@ -331,7 +388,9 @@ All fields are optional; anything missing uses the default.
 
 - **Body morph mods** (OBody, RaceMenu sliders, others using RaceMenu's BodyMorph interface): supported. The plugin watches morph updates and recomputes after they settle.
 - **Mods that rebuild body or armor meshes at runtime**: the plugin notices when a shape is replaced and redoes it (*Redo shapes other mods rebuild*). If another mod replaces a shape the plugin already changed, that shape is left alone rather than fought over.
-- **Physics (SMP/CBPC)**: only the mesh data the game draws is changed; physics bones are untouched.
+- **Physics (SMP/CBPC)**: only the mesh data the game draws is changed; physics bones are untouched. Physics proxy shapes without a lighting shader are ignored.
+- **[Penetration Physics](https://www.nexusmods.com/skyrimspecialedition/mods/172002)**: its cum layers are never touched (see *Shapes that are never touched*).
+- **RaceMenu overlays** (tattoos, body paint): never touched; on the body they follow the culling.
 - **Mesh replacers and body types**: work as long as the body's shape name matches one of the *Body shapes* names.
 - **VR**: not tested. The idle-camera protection is disabled in VR.
 
@@ -351,6 +410,8 @@ All fields are optional; anything missing uses the default.
 | A piece is pushed in odd directions | Switch *Push style* to *Even*, or lower *Maximum push*. |
 | Nothing happens for an NPC | Check *Who is affected*, or aim at them and press the toggle key. |
 | A mask doesn't apply | The worn body is a different shape name or build from the one it was painted on – the log says so, and the Edit button shows masks stored for other builds. Paint one for the current body; the others are kept. |
+| Menu text shows as `???` | The language needs a font SKSE Menu Framework doesn't have selected – see the *Fonts* note under [Translations](#translations). |
+| A shape is missing from the Equipped armor page | It has no lighting shader, or is a Penetration Physics / RaceMenu overlay layer – these are never touched. The log names them on the slot's line. |
 | Shared settings don't apply | Check that this save doesn't have its own settings for the piece (label says `this save`) – use **Use shared settings**. |
 
 ---

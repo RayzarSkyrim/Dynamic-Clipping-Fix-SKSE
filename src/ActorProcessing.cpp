@@ -115,13 +115,31 @@ namespace DCF
 		return std::string_view(a_geom->name.c_str()).starts_with("PPA Fluid");
 	}
 
-	std::uint32_t TriangleCount(RE::NiSkinPartition* a_part)
+	// RaceMenu overlays: "<part> [Ovl<n>]", spell overlays "[SOvl<n>]" (face ones "[FOvl<n>]" /
+	// "[SFOvl<n>]" in some versions). RaceMenu attaches them outside the worn items and they share the
+	// body's skin instance, so they follow its culling; this only guards setups that put them inside.
+	bool IsRaceMenuOverlay(RE::BSGeometry* a_geom)
 	{
-		std::uint32_t n = 0;
-		for (std::uint32_t p = 0; a_part && p < a_part->numPartitions; ++p) {
-			n += a_part->partitions[p].triangles;
+		std::string_view n(a_geom->name.c_str());
+		if (n.empty() || n.back() != ']') {
+			return false;
 		}
-		return n;
+		const auto open = n.rfind('[');
+		if (open == std::string_view::npos) {
+			return false;
+		}
+		auto inner = n.substr(open + 1, n.size() - open - 2);
+		if (inner.starts_with('S')) {
+			inner.remove_prefix(1);
+		}
+		if (inner.starts_with('F')) {
+			inner.remove_prefix(1);
+		}
+		if (!inner.starts_with("Ovl")) {
+			return false;
+		}
+		inner.remove_prefix(3);
+		return !inner.empty() && std::all_of(inner.begin(), inner.end(), [](char c) { return c >= '0' && c <= '9'; });
 	}
 
 	bool IsSkinShape(RE::BSGeometry* a_geom)
@@ -168,86 +186,6 @@ namespace DCF
 			return true;
 		}
 		return false;
-	}
-
-	// Diagnostic (temporary): logs every skinned shape of the actor that the classification did not
-	// look at (outside the worn items' meshes, or hidden inside them), with where it hangs and how it
-	// relates to the bodies, to find out where RaceMenu puts its overlays. Logged again only when
-	// the set of such shapes changes.
-	void LogUnexaminedShapes(RE::Actor* a_actor, const std::unordered_map<RE::BSGeometry*, std::uint32_t>& a_inParts,
-		const std::unordered_set<RE::BSGeometry*>& a_examined, const std::vector<RE::BSGeometry*>& a_bodies)
-	{
-		auto* root = a_actor->Get3D(false);
-		if (!root) {
-			return;
-		}
-		struct Found
-		{
-			RE::BSGeometry* g;
-			std::string     where;
-		};
-		std::vector<Found> found;
-		std::uint64_t      sig = HashMix(1469598103934665603ull, a_bodies.size());
-		RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* g) -> RE::BSVisit::BSVisitControl {
-			if (!g || !g->GetGeometryRuntimeData().skinInstance || a_examined.contains(g)) {
-				return RE::BSVisit::BSVisitControl::kContinue;
-			}
-			auto it = a_inParts.find(g);
-			std::string where = it == a_inParts.end() ? "outside the worn items" : std::format("in slot {} (hidden)", it->second + 30);
-			sig = HashMix(sig, reinterpret_cast<std::uintptr_t>(g));
-			sig = HashMix(sig, reinterpret_cast<std::uintptr_t>(g->GetGeometryRuntimeData().skinInstance->skinPartition.get()));
-			sig = HashMix(sig, g->GetFlags().any(RE::NiAVObject::Flag::kHidden));
-			found.push_back({ g, std::move(where) });
-			return RE::BSVisit::BSVisitControl::kContinue;
-		});
-		{
-			static std::mutex                                     lock;
-			static std::unordered_map<RE::FormID, std::uint64_t> last;
-			std::scoped_lock                                      l(lock);
-			auto& prev = last[a_actor->GetFormID()];
-			if (prev == sig) {
-				return;
-			}
-			prev = sig;
-		}
-		logger::info("  [diagnostic] {:08X}: {} skinned shape(s) not examined", a_actor->GetFormID(), found.size());
-		for (auto* b : a_bodies) {
-			auto& bs = b->GetGeometryRuntimeData().skinInstance;
-			auto* bp = bs->skinPartition.get();
-			logger::info("  [diagnostic]   body '{}': {} vertices, {} triangles, skin {:p}, partition {:p}, under '{}'", b->name.c_str(),
-				bp ? bp->vertexCount : 0, TriangleCount(bp), static_cast<void*>(bs.get()), static_cast<void*>(bp),
-				b->parent ? b->parent->name.c_str() : "");
-		}
-		for (auto& f : found) {
-			auto*       g = f.g;
-			auto&       rd = g->GetGeometryRuntimeData();
-			auto*       part = rd.skinInstance->skinPartition.get();
-			auto*       sp = rd.shaderProperty.get();
-			const char* shader = !sp ? "none" : netimmerse_cast<RE::BSLightingShaderProperty*>(sp) ? "lighting" :
-			                                    netimmerse_cast<RE::BSEffectShaderProperty*>(sp)   ? "effect" :
-			                                                                                         "other";
-			std::string rel;
-			for (auto* b : a_bodies) {
-				auto& bs = b->GetGeometryRuntimeData().skinInstance;
-				auto* bp = bs->skinPartition.get();
-				if (rd.skinInstance.get() == bs.get()) {
-					rel += std::format(", shares the skin instance of '{}'", b->name.c_str());
-				} else if (part && part == bp) {
-					rel += std::format(", shares the partition of '{}'", b->name.c_str());
-				} else if (part && bp && part->vertexCount == bp->vertexCount && TriangleCount(part) == TriangleCount(bp)) {
-					rel += std::format(", own copy matching '{}'", b->name.c_str());
-				}
-			}
-			std::string chain;
-			auto*       n = g->parent;
-			for (int d = 0; n && d < 4; ++d, n = n->parent) {
-				chain += std::format("{}'{}'", d ? " < " : "", n->name.c_str());
-			}
-			logger::info("  [diagnostic]   '{}' {}{}: {} vertices, {} triangles, shader {}{}{}, skin {:p}, partition {:p}, under {}{}", g->name.c_str(),
-				f.where, g->GetFlags().any(RE::NiAVObject::Flag::kHidden) ? ", hidden" : "", part ? part->vertexCount : 0, TriangleCount(part), shader,
-				IsSkinShape(g) ? " (skin tint)" : "", IsSeeThrough(g) ? " (see-through)" : "", static_cast<void*>(rd.skinInstance.get()),
-				static_cast<void*>(part), chain.empty() ? "-" : chain, rel);
-		}
 	}
 
 	// Body shape(s) among an item's shapes: by name, else the largest skin shape, else a
@@ -308,9 +246,6 @@ namespace DCF
 		std::vector<ShapeEntry>             entries;
 		std::unordered_set<RE::NiAVObject*> seenRoots;
 		std::unordered_set<RE::BSGeometry*> seenGeoms;
-		std::unordered_map<RE::BSGeometry*, std::uint32_t> inParts;  // diagnostic: shape -> slot index
-		std::unordered_set<RE::BSGeometry*>                 examined;  // diagnostic: visible shapes looked at
-		std::vector<RE::BSGeometry*>                        allBodies;
 		for (std::uint32_t i = 0; i < RE::BIPED_OBJECTS::kTotal; ++i) {
 			auto& obj = biped->objects[i];
 			auto  root = obj.partClone.get();
@@ -323,15 +258,11 @@ namespace DCF
 			std::vector<RE::BSGeometry*> skinShapes, otherShapes;
 			std::vector<std::string>     unlit;  // shapes without a lighting shader: never handled
 			std::vector<std::string>     fluid;  // PPA cum layers: never handled
+			std::vector<std::string>     overlays;  // RaceMenu overlays: never handled
 			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* g) -> RE::BSVisit::BSVisitControl {
-				if (!g || !seenGeoms.insert(g).second) {
+				if (!g || !seenGeoms.insert(g).second || g->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
-				inParts.try_emplace(g, i);
-				if (g->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
-					return RE::BSVisit::BSVisitControl::kContinue;
-				}
-				examined.insert(g);
 				if (!g->GetGeometryRuntimeData().skinInstance) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
@@ -343,10 +274,14 @@ namespace DCF
 					unlit.emplace_back(g->name.c_str());
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
-				// Cum layers of Penetration Physics (PPA): copies of the mesh they cover, so they
-				// already follow anything done to it. Never handled, whatever any list or override says.
+				// Cum layers of Penetration Physics (PPA) and RaceMenu overlays: copies of the mesh they
+				// cover, drawn over it. Never handled, whatever any list or override says.
 				if (IsFluidLayer(g)) {
 					fluid.emplace_back(g->name.c_str());
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				if (IsRaceMenuOverlay(g)) {
+					overlays.emplace_back(g->name.c_str());
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				(IsSkinShape(g) ? skinShapes : otherShapes).push_back(g);
@@ -367,6 +302,12 @@ namespace DCF
 						skipped += std::format(" '{}'", n);
 					}
 				}
+				if (!overlays.empty()) {
+					skipped += std::format(", {} skipped (RaceMenu overlay):", overlays.size());
+					for (auto& n : overlays) {
+						skipped += std::format(" '{}'", n);
+					}
+				}
 				logger::info("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes{}", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
 					obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size(), skipped);
 			}
@@ -376,7 +317,6 @@ namespace DCF
 			const auto bodies = hasBody ? FindBodies(skinShapes, otherShapes, bodyNames, i == RE::BIPED_OBJECTS::kBody) :
 			                              std::vector<RE::BSGeometry*>{};
 			auto isBody = [&](RE::BSGeometry* g) { return std::find(bodies.begin(), bodies.end(), g) != bodies.end(); };
-			allBodies.insert(allBodies.end(), bodies.begin(), bodies.end());
 
 			for (auto g : skinShapes) {
 				ShapeEntry e{ g, obj.item, true };
@@ -463,10 +403,6 @@ namespace DCF
 				}
 				entries.push_back(std::move(e));
 			}
-		}
-
-		if (!t_quiet) {
-			LogUnexaminedShapes(a_actor, inParts, examined, allBodies);
 		}
 
 		// no body culling without something to hide it (or with culling switched off)

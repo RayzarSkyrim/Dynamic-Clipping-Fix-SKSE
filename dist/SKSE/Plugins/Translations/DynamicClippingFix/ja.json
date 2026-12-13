@@ -1,6 +1,6 @@
 {
   "language": "日本語",
-  "notes": "Japanese translation of Dynamic Clipping Fix. The menus are drawn by SKSE Menu Framework: set EnableJapanese = true under [Fonts] in SKSEMenuFramework.ini so Japanese characters can be shown. Keep every {} placeholder; {0}, {1} ... may be used to change their order.",
+  "notes": "Japanese translation of Dynamic Clipping Fix. The menus are drawn by SKSE Menu Framework: set PrimaryFont = Futura Condensed (JA) and EnableJapanese = true under [Fonts] in SKSEMenuFramework.ini (or in its in-game settings) and restart, so Japanese characters can be shown. Keep every {} placeholder; {0}, {1} ... may be used to change their order.",
   "strings": {
     "fix switched off for the shape ({})": "このシェイプは修正オフ（{}）",
     "fix switched off for the piece ({})": "このパーツは修正オフ（{}）",
