@@ -39,6 +39,7 @@ namespace DCF
 		std::string bodyNames = "3BA,BaseShape,CBBE,UBE,BHUNP,Body";
 		std::string ignoreNames = "cape,cloak,hair,virtual,collar";
 		std::string excludeSlots = "35,36,42";  // amulet, ring, circlet: Off in Auto mode
+		std::string language = "en";  // menu language: a file in Translations/DynamicClippingFix, or "en"
 		float limbCoverDistance = 1.5f;  // arms and legs: pieces must sit closer than this to hide them
 		float gapMargin = 1.0f;          // extra edge margin per unit of gap between piece and body
 		int   pushStyle = 0;             // 0 = follow the body closely, 1 = even (smooth, shape kept)

@@ -126,6 +126,7 @@ namespace DCF
 		g_cfg.bodyNames = IniGet("BodyShapeNames", d.bodyNames);
 		g_cfg.ignoreNames = IniGet("IgnoreShapeNames", d.ignoreNames);
 		g_cfg.excludeSlots = IniGet("ExcludeSlots", d.excludeSlots);
+		g_cfg.language = IniGet("Language", d.language);
 		g_cfg.limbCoverDistance = std::clamp(f("LimbCoverDistance", d.limbCoverDistance), 0.1f, 10.0f);
 		g_cfg.gapMargin = std::clamp(f("GapMarginFactor", d.gapMargin), 0.0f, 10.0f);
 		g_cfg.pushStyle = std::clamp(i("PushStyle", d.pushStyle), 0, 1);
@@ -167,6 +168,7 @@ namespace DCF
 		WritePrivateProfileStringA("Settings", "InflateShapeNames", nullptr, g_iniPath.string().c_str());  // removed setting
 		IniSet("IgnoreShapeNames", s.ignoreNames);
 		IniSet("ExcludeSlots", s.excludeSlots);
+		IniSet("Language", s.language);
 		IniSet("LimbCoverDistance", std::format("{:.2f}", s.limbCoverDistance));
 		IniSet("GapMarginFactor", std::format("{:.2f}", s.gapMargin));
 		IniSet("PushStyle", std::to_string(s.pushStyle));
@@ -224,6 +226,53 @@ namespace DCF
 		char slotBuf[128]{};
 		bool buffersLoaded = false;
 
+		// Status lines come from the processing code in English; shown in the menu language.
+		std::string StatusText(const std::string& a_status)
+		{
+			static const std::regex counts(R"(^(\d+) body triangles hidden, (\d+) vertices pushed out \((\d+) shapes(?:, (\d+) failed - see log)?\)$)");
+			std::smatch             m;
+			if (std::regex_match(a_status, m, counts)) {
+				auto text = I18n::F("{} body triangles hidden, {} vertices pushed out ({} shapes)", m[1].str(), m[2].str(), m[3].str());
+				if (m[4].matched) {
+					text += " " + I18n::F("({} failed - see log)", m[4].str());
+				}
+				return text;
+			}
+			return I18n::T(a_status);
+		}
+
+		// Language list at the top of the settings page; takes effect at once and is saved right away.
+		void LanguagePicker()
+		{
+			using namespace ImGuiMCP;
+			const auto& langs = I18n::Languages();
+			const auto  cur = I18n::Current();
+			std::string shown = "English";
+			for (auto& l : langs) {
+				if (l.code == cur) {
+					shown = l.name;
+				}
+			}
+			SetNextItemWidth(220.0f);
+			if (BeginCombo(I18n::L("Language").c_str(), shown.c_str())) {
+				for (auto& l : langs) {
+					if (Selectable(l.name.c_str(), l.code == cur) && l.code != cur) {
+						I18n::Select(l.code);
+						{
+							std::scoped_lock lk(g_cfgLock);
+							g_cfg.language = l.code;
+						}
+						IniSet("Language", l.code);
+						Listing::stale = true;  // rebuild the Equipped armor texts in the new language
+					}
+				}
+				EndCombo();
+			}
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Language of this mod's menus. Files are read from\nData/SKSE/Plugins/Translations/DynamicClippingFix.\nThe section names in the menu list change after restarting the game."));
+			}
+		}
+
 		void __stdcall Render()
 		{
 			using namespace ImGuiMCP;
@@ -239,118 +288,119 @@ namespace DCF
 			bool           changed = false;
 
 			Text("Dynamic Clipping Fix %s", kVersionText);
+			LanguagePicker();
 			Separator();
 
-			changed |= Checkbox("Hide the body under pieces (culling)", &s.cullEnabled);
-			changed |= Checkbox("Push pieces out of the body", &s.inflateEnabled);
-			Text("Outfit shapes in Auto mode (all slots)");
-			changed |= RadioButton("Hide the body under them", &s.torsoMode, 0);
+			changed |= Checkbox(I18n::L("Hide the body under pieces (culling)").c_str(), &s.cullEnabled);
+			changed |= Checkbox(I18n::L("Push pieces out of the body").c_str(), &s.inflateEnabled);
+			Text("%s", I18n::T("Outfit shapes in Auto mode (all slots)"));
+			changed |= RadioButton(I18n::L("Hide the body under them").c_str(), &s.torsoMode, 0);
 			SameLine();
-			changed |= RadioButton("Push them out", &s.torsoMode, 1);
+			changed |= RadioButton(I18n::L("Push them out").c_str(), &s.torsoMode, 1);
 			if (IsItemHovered()) {
-				SetTooltip("Auto shapes follow one of the two: they hide the body, or they are pushed out.\nIn hide mode, see-through shapes are pushed out instead (option below).\nShapes set to Hide/Push/Off on the Equipped armor page keep their own mode.");
+				SetTooltip("%s", I18n::T("Auto shapes follow one of the two: they hide the body, or they are pushed out.\nIn hide mode, see-through shapes are pushed out instead (option below).\nShapes set to Hide/Push/Off on the Equipped armor page keep their own mode."));
 			}
 			Spacing();
 
-			Text("Who is affected");
-			changed |= RadioButton("Player only", &s.mode, 0);
+			Text("%s", I18n::T("Who is affected"));
+			changed |= RadioButton(I18n::L("Player only").c_str(), &s.mode, 0);
 			SameLine();
-			changed |= RadioButton("Player + selected actors", &s.mode, 1);
+			changed |= RadioButton(I18n::L("Player + selected actors").c_str(), &s.mode, 1);
 			SameLine();
-			changed |= RadioButton("All nearby actors", &s.mode, 2);
-			changed |= Checkbox("Redo shapes other mods rebuild (body morph updates)", &s.watchRebuilds);
+			changed |= RadioButton(I18n::L("All nearby actors").c_str(), &s.mode, 2);
+			changed |= Checkbox(I18n::L("Redo shapes other mods rebuild (body morph updates)").c_str(), &s.watchRebuilds);
 			if (IsItemHovered()) {
-				SetTooltip("Checked right after RaceMenu body morph updates (OBody and other morph mods),\nequipping, closing inventory-type menus and 3D updates.\nOnly rebuilt shapes are redone; unchanged results come from a cache.");
+				SetTooltip("%s", I18n::T("Checked right after RaceMenu body morph updates (OBody and other morph mods),\nequipping, closing inventory-type menus and 3D updates.\nOnly rebuilt shapes are redone; unchanged results come from a cache."));
 			}
-			changed |= Checkbox("Update after body morph changes", &s.morphRefresh);
+			changed |= Checkbox(I18n::L("Update after body morph changes").c_str(), &s.morphRefresh);
 			if (IsItemHovered()) {
-				SetTooltip("Recomputes culling and push for the new body shape once morph updates\n(OBody, RaceMenu sliders, other morph mods) have stopped for the delay below.\nSkipped when the morph values did not actually change.");
+				SetTooltip("%s", I18n::T("Recomputes culling and push for the new body shape once morph updates\n(OBody, RaceMenu sliders, other morph mods) have stopped for the delay below.\nSkipped when the morph values did not actually change."));
 			}
 			if (s.morphRefresh) {
-				changed |= SliderFloat("Delay after the last morph update (s)", &s.morphDelay, 0.2f, 5.0f, "%.1f");
+				changed |= SliderFloat(I18n::L("Delay after the last morph update (s)").c_str(), &s.morphDelay, 0.2f, 5.0f, "%.1f");
 			}
-			changed |= SliderFloat("Refresh after loading a save (s)", &s.postLoadDelay, 0.0f, 30.0f, "%.1f");
+			changed |= SliderFloat(I18n::L("Refresh after loading a save (s)").c_str(), &s.postLoadDelay, 0.0f, 30.0f, "%.1f");
 			if (IsItemHovered()) {
-				SetTooltip("Once per loaded save, everyone handled is fully redone this many seconds after loading,\n"
-						   "after body morphs and late equipment have settled. 0 = off.");
+				SetTooltip("%s", I18n::T("Once per loaded save, everyone handled is fully redone this many seconds after loading,\n"
+						   "after body morphs and late equipment have settled. 0 = off."));
 			}
-			changed |= Checkbox("Include the player", &s.includePlayer);
-			changed |= InputInt("Toggle key (DirectInput code)", &s.hotkey);
+			changed |= Checkbox(I18n::L("Include the player").c_str(), &s.includePlayer);
+			changed |= InputInt(I18n::L("Toggle key (DirectInput code)").c_str(), &s.hotkey);
 			if (IsItemHovered()) {
-				SetTooltip("Toggles the actor under the crosshair. 66 = F8.");
+				SetTooltip("%s", I18n::T("Toggles the actor under the crosshair. 66 = F8."));
 			}
 			Spacing();
 
-			Text("Culling");
-			changed |= SliderFloat("Cover distance", &s.coverDistance, 0.5f, 10.0f, "%.2f");
+			Text("%s", I18n::T("Culling"));
+			changed |= SliderFloat(I18n::L("Cover distance").c_str(), &s.coverDistance, 0.5f, 10.0f, "%.2f");
 			if (IsItemHovered()) {
-				SetTooltip("How far a piece may sit from the body and still hide it.");
+				SetTooltip("%s", I18n::T("How far a piece may sit from the body and still hide it."));
 			}
-			changed |= SliderFloat("Arms and legs cover distance", &s.limbCoverDistance, 0.1f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Arms and legs cover distance").c_str(), &s.limbCoverDistance, 0.1f, 10.0f, "%.2f");
 			if (IsItemHovered()) {
-				SetTooltip("Arms and legs are only hidden where a piece sits closer than this\n(bracers, pauldrons, boot tops often stand off the skin).");
+				SetTooltip("%s", I18n::T("Arms and legs are only hidden where a piece sits closer than this\n(bracers, pauldrons, boot tops often stand off the skin)."));
 			}
-			changed |= SliderFloat("Edge margin", &s.cullMargin, 0.0f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Edge margin").c_str(), &s.cullMargin, 0.0f, 10.0f, "%.2f");
 			if (IsItemHovered()) {
-				SetTooltip("Body kept visible inside a piece's edges.");
+				SetTooltip("%s", I18n::T("Body kept visible inside a piece's edges."));
 			}
-			changed |= SliderFloat("Extra margin per unit of gap", &s.gapMargin, 0.0f, 5.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Extra margin per unit of gap").c_str(), &s.gapMargin, 0.0f, 5.0f, "%.2f");
 			if (IsItemHovered()) {
-				SetTooltip("More body kept near edges where the piece stands off the skin,\nso you cannot look under the edge into a hole. 1 = one unit of margin per unit of gap.");
+				SetTooltip("%s", I18n::T("More body kept near edges where the piece stands off the skin,\nso you cannot look under the edge into a hole. 1 = one unit of margin per unit of gap."));
 			}
 			Spacing();
 
-			Text("Inflation");
-			Text("Push style");
-			changed |= RadioButton("Follow the body", &s.pushStyle, 0);
+			Text("%s", I18n::T("Inflation"));
+			Text("%s", I18n::T("Push style"));
+			changed |= RadioButton(I18n::L("Follow the body").c_str(), &s.pushStyle, 0);
 			SameLine();
-			changed |= RadioButton("Even", &s.pushStyle, 1);
+			changed |= RadioButton(I18n::L("Even").c_str(), &s.pushStyle, 1);
 			if (IsItemHovered()) {
-				SetTooltip("Even: the piece moves along its own surface in wide, gentle slopes - no spikes\nin tight areas like the crotch, but a larger area moves a little.\nFollow the body: tighter fit, can crease in concave areas.");
+				SetTooltip("%s", I18n::T("Even: the piece moves along its own surface in wide, gentle slopes - no spikes\nin tight areas like the crotch, but a larger area moves a little.\nFollow the body: tighter fit, can crease in concave areas."));
 			}
-			changed |= SliderFloat("Clearance", &s.clearance, 0.0f, 2.0f, "%.2f");
-			changed |= SliderFloat("Search distance", &s.inflateSearch, 0.5f, 10.0f, "%.2f");
-			changed |= SliderFloat("Smoothing radius", &s.smoothRadius, 0.0f, 10.0f, "%.2f");
-			changed |= SliderFloat("Maximum push", &s.maxPush, 0.0f, 10.0f, "%.2f");
-			changed |= SliderFloat("Maximum depth", &s.maxDepth, 0.1f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Clearance").c_str(), &s.clearance, 0.0f, 2.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Search distance").c_str(), &s.inflateSearch, 0.5f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Smoothing radius").c_str(), &s.smoothRadius, 0.0f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Maximum push").c_str(), &s.maxPush, 0.0f, 10.0f, "%.2f");
+			changed |= SliderFloat(I18n::L("Maximum depth").c_str(), &s.maxDepth, 0.1f, 10.0f, "%.2f");
 			if (IsItemHovered()) {
-				SetTooltip("Body sitting deeper inside a piece than this is left alone:\nreal clipping is shallow, deeper overlap is usually by design.");
+				SetTooltip("%s", I18n::T("Body sitting deeper inside a piece than this is left alone:\nreal clipping is shallow, deeper overlap is usually by design."));
 			}
-			changed |= Checkbox("See-through shapes are pushed out instead of hiding the body (Auto)", &s.alphaPush);
+			changed |= Checkbox(I18n::L("See-through shapes are pushed out instead of hiding the body (Auto)").c_str(), &s.alphaPush);
 			if (IsItemHovered()) {
-				SetTooltip("Shapes with alpha blending/testing or material alpha below 1.0 (lace, mesh, sheer fabric)\nnever hide the body in Auto mode: they are pushed out instead, so the body stays visible under them.\nOff: they hide the body like other shapes. A shape set to Hide body on the Equipped armor page always hides it.");
+				SetTooltip("%s", I18n::T("Shapes with alpha blending/testing or material alpha below 1.0 (lace, mesh, sheer fabric)\nnever hide the body in Auto mode: they are pushed out instead, so the body stays visible under them.\nOff: they hide the body like other shapes. A shape set to Hide body on the Equipped armor page always hides it."));
 			}
-			changed |= Checkbox("Only push away from body parts on the same bones", &s.matchBones);
+			changed |= Checkbox(I18n::L("Only push away from body parts on the same bones").c_str(), &s.matchBones);
 			if (IsItemHovered()) {
-				SetTooltip("Stops arm pieces being pushed away from the chest, boot tops from the belly, and so on.");
+				SetTooltip("%s", I18n::T("Stops arm pieces being pushed away from the chest, boot tops from the belly, and so on."));
 			}
 			Spacing();
 
-			Text("Hands and feet");
-			changed |= Checkbox("Separate limits for hands and feet", &s.handsFeetSeparate);
+			Text("%s", I18n::T("Hands and feet"));
+			changed |= Checkbox(I18n::L("Separate limits for hands and feet").c_str(), &s.handsFeetSeparate);
 			if (IsItemHovered()) {
-				SetTooltip("Piece vertices weighted mostly to hand, finger, foot or toe bones\n(rings, glove fingers, toe caps) use the values below.");
+				SetTooltip("%s", I18n::T("Piece vertices weighted mostly to hand, finger, foot or toe bones\n(rings, glove fingers, toe caps) use the values below."));
 			}
 			if (s.handsFeetSeparate) {
-				changed |= SliderFloat("Hands/feet clearance", &s.hfClearance, 0.0f, 2.0f, "%.2f");
-				changed |= SliderFloat("Hands/feet maximum push", &s.hfMaxPush, 0.0f, 5.0f, "%.2f");
+				changed |= SliderFloat(I18n::L("Hands/feet clearance").c_str(), &s.hfClearance, 0.0f, 2.0f, "%.2f");
+				changed |= SliderFloat(I18n::L("Hands/feet maximum push").c_str(), &s.hfMaxPush, 0.0f, 5.0f, "%.2f");
 				if (IsItemHovered()) {
-					SetTooltip("0 = never push hand and foot parts.");
+					SetTooltip("%s", I18n::T("0 = never push hand and foot parts."));
 				}
-				changed |= SliderFloat("Hands/feet maximum depth", &s.hfMaxDepth, 0.1f, 5.0f, "%.2f");
+				changed |= SliderFloat(I18n::L("Hands/feet maximum depth").c_str(), &s.hfMaxDepth, 0.1f, 5.0f, "%.2f");
 			}
 			Spacing();
 
-			Text("Shape names (comma separated, partial and case-insensitive)");
-			InputText("Body shapes", bodyBuf, sizeof(bodyBuf));
-			InputText("Off in Auto mode", ignoreBuf, sizeof(ignoreBuf));
+			Text("%s", I18n::T("Shape names (comma separated, partial and case-insensitive)"));
+			InputText(I18n::L("Body shapes").c_str(), bodyBuf, sizeof(bodyBuf));
+			InputText(I18n::L("Off in Auto mode").c_str(), ignoreBuf, sizeof(ignoreBuf));
 			if (IsItemHovered()) {
-				SetTooltip("Shapes in Auto mode that are left alone (hair, capes, collars, ...).\nBody parts with these names are skipped entirely.");
+				SetTooltip("%s", I18n::T("Shapes in Auto mode that are left alone (hair, capes, collars, ...).\nBody parts with these names are skipped entirely."));
 			}
 			s.bodyNames = bodyBuf;
-			InputText("Off in Auto mode: slots", slotBuf, sizeof(slotBuf));
+			InputText(I18n::L("Off in Auto mode: slots").c_str(), slotBuf, sizeof(slotBuf));
 			if (IsItemHovered()) {
-				SetTooltip("Equipment slots (30-61, comma separated) whose items are left alone in Auto mode.\nDefault 35, 36, 42: amulets, rings, circlets. Items that also use slot 32 are not excluded.");
+				SetTooltip("%s", I18n::T("Equipment slots (30-61, comma separated) whose items are left alone in Auto mode.\nDefault 35, 36, 42: amulets, rings, circlets. Items that also use slot 32 are not excluded."));
 			}
 			s.ignoreNames = ignoreBuf;
 			s.excludeSlots = slotBuf;
@@ -363,17 +413,17 @@ namespace DCF
 				g_cfg = s;
 			}
 			Spacing();
-			if (Button("Save and apply")) {
+			if (Button(I18n::L("Save and apply").c_str())) {
 				SaveSettings();
 				ReapplyAll();
 			}
 			SameLine();
-			if (Button("Reapply now")) {
+			if (Button(I18n::L("Reapply now").c_str())) {
 				ReapplyAll();
 			}
 
 			Separator();
-			Text("Selected actors");
+			Text("%s", I18n::T("Selected actors"));
 			std::vector<RE::FormID>                  sel;
 			std::map<RE::FormID, std::string>        status;
 			{
@@ -382,13 +432,13 @@ namespace DCF
 				status = g_status;
 			}
 			if (sel.empty()) {
-				TextWrapped("None. Aim at an actor and press the toggle key.");
+				TextWrapped("%s", I18n::T("None. Aim at an actor and press the toggle key."));
 			}
 			for (auto id : sel) {
 				auto        form = RE::TESForm::LookupByID<RE::Actor>(id);
-				std::string label = std::format("{} [{:08X}]", form ? form->GetDisplayFullName() : "(not loaded)", id);
+				std::string label = std::format("{} [{:08X}]", form ? form->GetDisplayFullName() : I18n::T("(not loaded)"), id);
 				PushID(static_cast<int>(id));
-				if (Button("Remove")) {
+				if (Button(I18n::L("Remove").c_str())) {
 					{
 						std::scoped_lock l(g_selLock);
 						g_selected.erase(id);
@@ -397,12 +447,12 @@ namespace DCF
 				}
 				SameLine();
 				auto st = status.find(id);
-				Text("%s  -  %s", label.c_str(), st != status.end() ? st->second.c_str() : "waiting");
+				Text("%s  -  %s", label.c_str(), StatusText(st != status.end() ? st->second : "waiting").c_str());
 				PopID();
 			}
 			Separator();
 			auto pst = status.find(0x14);
-			Text("Player: %s", pst != status.end() ? pst->second.c_str() : "waiting");
+			Text("%s", I18n::F("Player: {}", StatusText(pst != status.end() ? pst->second : "waiting")).c_str());
 		}
 	}
 
@@ -413,8 +463,9 @@ namespace DCF
 			return;
 		}
 		SKSEMenuFramework::SetSection("Dynamic Clipping Fix");
-		SKSEMenuFramework::AddSectionItem("Settings", Menu::Render);
-		SKSEMenuFramework::AddSectionItem("Equipped armor", Menu::RenderArmor);
+		// the framework keeps these names, so they follow the language chosen at startup
+		SKSEMenuFramework::AddSectionItem(I18n::T("Settings"), Menu::Render);
+		SKSEMenuFramework::AddSectionItem(I18n::T("Equipped armor"), Menu::RenderArmor);
 		Paint::g_window = SKSEMenuFramework::AddWindow(Paint::Window, true);
 		logger::info("Menu registered");
 	}
@@ -433,6 +484,8 @@ namespace DCF
 			{
 				LoadShared();
 				Highlight::Init();
+				I18n::Load();
+				I18n::Select(CopySettings().language);
 				RegisterMenu();
 				if (auto src = RE::ScriptEventSourceHolder::GetSingleton()) {
 					src->AddEventSink<RE::TESEquipEvent>(Events::Get());

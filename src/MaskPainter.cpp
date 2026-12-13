@@ -205,7 +205,7 @@ namespace DCF
 			};
 			auto actor = RE::TESForm::LookupByID<RE::Actor>(a_actor);
 			if (!actor || !actor->Is3DLoaded() || !a_item) {
-				return finish(nullptr, "Actor not loaded.");
+				return finish(nullptr, I18n::T("Actor not loaded."));
 			}
 			std::vector<ShapeEntry> entries;
 			{
@@ -222,7 +222,7 @@ namespace DCF
 				}
 			}
 			if (!body) {
-				return finish(nullptr, "No body shape found to paint on.");
+				return finish(nullptr, I18n::T("No body shape found to paint on."));
 			}
 			auto* skin = body->GetGeometryRuntimeData().skinInstance.get();
 			auto* part = skin->skinPartition.get();
@@ -253,13 +253,13 @@ namespace DCF
 			{
 				IndexRestore restore(mod);
 				if (!Capture(body, part, Role::kReference, raw, why)) {
-					return finish(nullptr, "Could not read the body: " + why);
+					return finish(nullptr, I18n::F("Could not read the body: {}", why));
 				}
 			}
 			raw.wantWeights = true;
 			Mesh m;
 			if (!Decode(raw, m, why) || m.gidx.size() != m.world.size()) {
-				return finish(nullptr, "Could not read the body: " + why);
+				return finish(nullptr, I18n::F("Could not read the body: {}", why));
 			}
 			auto  sess = std::make_shared<Session>();
 			auto& S = *sess;
@@ -310,7 +310,7 @@ namespace DCF
 				S.culledCount += h;
 			}
 			if (S.tris.empty()) {
-				return finish(nullptr, "The body has no triangles to draw.");
+				return finish(nullptr, I18n::T("The body has no triangles to draw."));
 			}
 			S.wind = out < 0.0 ? -1.0f : 1.0f;
 			S.pos = S.bind;
@@ -531,7 +531,7 @@ namespace DCF
 			}
 			{
 				std::scoped_lock l(lock);
-				g_message = "Reading the body...";
+				g_message = I18n::T("Reading the body...");
 				g_carry = std::move(a_carry);
 			}
 			if (g_window) {
@@ -1077,7 +1077,7 @@ namespace DCF
 			SetNextWindowSize(ImVec2{ 720.0f, 900.0f }, ImGuiCond_FirstUseEver);
 			SetNextWindowSizeConstraints(ImVec2{ 460.0f, 460.0f }, ImVec2{ 10000.0f, 10000.0f });
 			bool open = true;
-			if (ImGuiMCP::Begin("Keep-visible mask painter###DCFMaskPainter", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+			if (ImGuiMCP::Begin(I18n::L("Keep-visible mask painter###DCFMaskPainter").c_str(), &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
 				// stay above the menu (but not above an open drop-down list)
 				if (!IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
 					if (auto* w = GetCurrentWindow()) {
@@ -1085,68 +1085,68 @@ namespace DCF
 					}
 				}
 				if (!g_session) {
-					TextWrapped("%s", msg.empty() ? "Nothing to paint." : msg.c_str());
-					if (!g_building && Button("Close")) {
+					TextWrapped("%s", msg.empty() ? I18n::T("Nothing to paint.") : msg.c_str());
+					if (!g_building && Button(I18n::L("Close").c_str())) {
 						open = false;
 					}
 				} else {
 					auto& S = *g_session;
-					Text("Armor: %s", S.armorName.c_str());
-					Text("Body: %s  (%u vertices, %u triangles)", S.bodyName.c_str(), S.bodyId.count, S.bodyId.tris);
+					Text("%s", I18n::F("Armor: {}", S.armorName).c_str());
+					Text("%s", I18n::F("Body: {}  ({} vertices, {} triangles)", S.bodyName, S.bodyId.count, S.bodyId.tris).c_str());
 					if (IsItemHovered()) {
-						SetTooltip("Masks are kept per body shape name and per body build: bodies sharing a name\n"
-								   "(BaseShape for CBBE and BHUNP, UBE and UBE Necoco...) each keep their own mask.");
+						SetTooltip("%s", I18n::T("Masks are kept per body shape name and per body build: bodies sharing a name\n"
+								   "(BaseShape for CBBE and BHUNP, UBE and UBE Necoco...) each keep their own mask."));
 					}
 					int er = g_erase ? 1 : 0;
-					if (RadioButton("Paint", &er, 0)) {
+					if (RadioButton(I18n::L("Paint").c_str(), &er, 0)) {
 						g_erase = false;
 					}
 					SameLine();
-					if (RadioButton("Erase", &er, 1)) {
+					if (RadioButton(I18n::L("Erase").c_str(), &er, 1)) {
 						g_erase = true;
 					}
 					SameLine();
 					SetNextItemWidth(160.0f);
-					SliderFloat("Brush size", &g_brush, 0.5f, 15.0f, "%.1f");
+					SliderFloat(I18n::L("Brush size").c_str(), &g_brush, 0.5f, 15.0f, "%.1f");
 					SameLine();
-					Checkbox("Mirror", &g_mirror);
+					Checkbox(I18n::L("Mirror").c_str(), &g_mirror);
 					if (IsItemHovered()) {
-						SetTooltip("Also paint the same spot on the other side of the body.");
+						SetTooltip("%s", I18n::T("Also paint the same spot on the other side of the body."));
 					}
-					const char* modes[] = { "Solid", "Solid + wireframe", "Wireframe" };
+					const char* modes[] = { I18n::T("Solid"), I18n::T("Solid + wireframe"), I18n::T("Wireframe") };
 					SetNextItemWidth(170.0f);
-					Combo("Display", &g_display, modes, 3);
+					Combo(I18n::L("Display").c_str(), &g_display, modes, 3);
 					SameLine();
-					if (Button("Front")) {
+					if (Button(I18n::L("Front").c_str())) {
 						SetView(S, S.frontYaw);
 					}
 					SameLine();
-					if (Button("Back")) {
+					if (Button(I18n::L("Back").c_str())) {
 						SetView(S, S.frontYaw + std::numbers::pi_v<float>);
 					}
 					SameLine();
-					if (Button("Left")) {
+					if (Button(I18n::L("Left").c_str())) {
 						SetView(S, S.rightYaw + std::numbers::pi_v<float>);
 					}
 					SameLine();
-					if (Button("Right")) {
+					if (Button(I18n::L("Right").c_str())) {
 						SetView(S, S.rightYaw);
 					}
-					const std::string culledLabel = std::format("Show hidden (culled) body parts ({} triangles)", S.culledCount);
+					const std::string culledLabel = I18n::F("Show hidden (culled) body parts ({} triangles)", S.culledCount) + "###showculled";
 					Checkbox(culledLabel.c_str(), &g_showCulled);
 					if (IsItemHovered()) {
-						SetTooltip("Off: the body as it is shown in game, with the parts the fix hides left out.\n"
+						SetTooltip("%s", I18n::T("Off: the body as it is shown in game, with the parts the fix hides left out.\n"
 								   "On: the whole body; parts the fix hides are tinted pink.\n"
-								   "This is the state when the body was read - use Re-read body after changes.");
+								   "This is the state when the body was read - use Re-read body after changes."));
 					}
 					if (S.armor.empty()) {
 						BeginDisabled();
 					}
-					Checkbox("Show armor", &g_showArmor);
+					Checkbox(I18n::L("Show armor").c_str(), &g_showArmor);
 					if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-						SetTooltip(S.armor.empty() ? "This piece has no skinned shapes to show." :
-						                             "Show this armor piece's shapes over the body (display only, never saved).\n"
-						                             "Painting still goes on the body underneath.");
+						SetTooltip("%s", S.armor.empty() ? I18n::T("This piece has no skinned shapes to show.") :
+						                                   I18n::T("Show this armor piece's shapes over the body (display only, never saved).\n"
+						                                           "Painting still goes on the body underneath."));
 					}
 					if (S.armor.empty()) {
 						EndDisabled();
@@ -1154,19 +1154,19 @@ namespace DCF
 					if (g_showArmor && !S.armor.empty()) {
 						SameLine();
 						SetNextItemWidth(140.0f);
-						SliderFloat("Armor opacity", &g_armorAlpha, 0.05f, 1.0f, "%.2f");
+						SliderFloat(I18n::L("Armor opacity").c_str(), &g_armorAlpha, 0.05f, 1.0f, "%.2f");
 					}
 					// posing
-					Checkbox("Pose", &g_posing);
+					Checkbox(I18n::L("Pose").c_str(), &g_posing);
 					if (IsItemHovered()) {
-						SetTooltip("Show the body's bones. Click a bone, then drag a ring to turn it.\n"
-								   "The pose stays until Reset Pose, another save is loaded or another actor is picked.");
+						SetTooltip("%s", I18n::T("Show the body's bones. Click a bone, then drag a ring to turn it.\n"
+								   "The pose stays until Reset Pose, another save is loaded or another actor is picked."));
 					}
 					if (g_posing) {
 						SameLine();
 						const int   sel = SelectedBone(S);
 						SetNextItemWidth(220.0f);
-						if (BeginCombo("Bone", sel >= 0 ? S.bones[static_cast<std::size_t>(sel)].name.c_str() : "(click a bone)")) {
+						if (BeginCombo(I18n::L("Bone").c_str(), sel >= 0 ? S.bones[static_cast<std::size_t>(sel)].name.c_str() : I18n::T("(click a bone)"))) {
 							for (std::size_t i = 0; i < S.bones.size(); ++i) {
 								const std::string label = std::string(static_cast<std::size_t>(S.bones[i].depth) * 2, ' ') + S.bones[i].name;
 								PushID(static_cast<int>(i));
@@ -1181,7 +1181,7 @@ namespace DCF
 						if (sel < 0) {
 							BeginDisabled();
 						}
-						if (Button("Reset bone") && sel >= 0) {
+						if (Button(I18n::L("Reset bone").c_str()) && sel >= 0) {
 							g_pose.erase(S.bones[static_cast<std::size_t>(sel)].name);
 							++g_poseVersion;
 						}
@@ -1189,7 +1189,7 @@ namespace DCF
 							EndDisabled();
 						}
 						SameLine();
-						if (Button("Reset Pose")) {
+						if (Button(I18n::L("Reset Pose").c_str())) {
 							ResetPose();
 						}
 					}
@@ -1199,12 +1199,12 @@ namespace DCF
 					View(S, ImVec2{ avail.x, avail.y - footer });
 
 					const auto painted = Painted(S);
-					Text("%zu points painted", painted.size());
+					Text("%s", I18n::F("{} points painted", painted.size()).c_str());
 					SameLine();
 					if (S.undo.empty()) {
 						BeginDisabled();
 					}
-					if (Button("Undo")) {
+					if (Button(I18n::L("Undo").c_str())) {
 						S.mask = S.undo.back();
 						S.undo.pop_back();
 						S.dirty = true;
@@ -1213,13 +1213,13 @@ namespace DCF
 						EndDisabled();
 					}
 					SameLine();
-					if (Button("Clear all")) {
+					if (Button(I18n::L("Clear all").c_str())) {
 						S.undo.push_back(S.mask);
 						std::fill(S.mask.begin(), S.mask.end(), 0);
 						S.dirty = true;
 					}
 					SameLine();
-					if (Button("Re-read body")) {
+					if (Button(I18n::L("Re-read body").c_str())) {
 						auto carry = S.mask;
 						auto actor = S.actor;
 						auto item = S.item;
@@ -1227,22 +1227,22 @@ namespace DCF
 						Begin(actor, item, std::move(carry));
 					}
 					if (IsItemHovered()) {
-						SetTooltip("Read the body again (after its sliders, morphs or culling changed). Painting is kept.");
+						SetTooltip("%s", I18n::T("Read the body again (after its sliders, morphs or culling changed). Painting is kept."));
 					}
 					if (g_session) {
-						if (Button("Save mask")) {
+						if (Button(I18n::L("Save mask").c_str())) {
 							SetKeep(S.item, S.bodyName, S.bodyId, painted);
 							g_session.reset();
 							open = false;
 							SKSE::GetTaskInterface()->AddTask([]() { ApplyModeChange(); });
 						}
 						SameLine();
-						if (Button("Cancel")) {
+						if (Button(I18n::L("Cancel").c_str())) {
 							g_session.reset();
 							open = false;
 						}
 						SameLine();
-						TextDisabled("Left drag: paint (Shift: erase)   Right drag: turn   Middle / Shift+right drag: move   Wheel: zoom");
+						TextDisabled("%s", I18n::T("Left drag: paint (Shift: erase)   Right drag: turn   Middle / Shift+right drag: move   Wheel: zoom"));
 					}
 					if (g_session && GetIO() && GetIO()->KeyCtrl && IsKeyPressed(ImGuiKey_Z, false) && !g_session->undo.empty()) {
 						g_session->mask = g_session->undo.back();

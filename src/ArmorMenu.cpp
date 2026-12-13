@@ -41,7 +41,7 @@ namespace DCF
 			std::string         text;
 			auto                target = RE::TESForm::LookupByID<RE::Actor>(a_id);
 			if (!target || !target->Is3DLoaded()) {
-				text = "Actor not loaded.";
+				text = I18n::T("Actor not loaded.");
 			} else {
 				const auto              cfg = CopySettings();
 				std::vector<ShapeEntry> entries;
@@ -60,12 +60,12 @@ namespace DCF
 						LArmor a;
 						a.form = form;
 						a.isSkin = e.item == skinArmor;
-						a.name = a.isSkin ? "Body (skin)" : e.item ? e.item->GetName() : "(unknown)";
+						a.name = a.isSkin ? I18n::T("Body (skin)") : e.item ? e.item->GetName() : I18n::T("(unknown)");
 						if (a.name.empty()) {
-							a.name = "(no name)";
+							a.name = I18n::T("(no name)");
 						}
 						auto* file = e.item ? e.item->GetFile(0) : nullptr;
-						a.plugin = file ? std::string(file->GetFilename()) : "created in game";
+						a.plugin = file ? std::string(file->GetFilename()) : std::string(I18n::T("created in game"));
 						a.slots = SlotText(e.item);
 						a.item = e.item;
 						if (e.item && !a.isSkin) {
@@ -129,8 +129,8 @@ namespace DCF
 							}
 						}
 					}
-					ls.effect = std::format("{}{}{}", what, e.reason.empty() || e.skin ? "" : std::format(" - {}", e.reason),
-						applied ? " - applied" : "");
+					ls.effect = std::format("{}{}{}", I18n::T(what), e.reasonUi.empty() || e.skin ? "" : " - " + e.reasonUi,
+						applied ? std::string(" - ") + I18n::T("applied") : std::string());
 					ait->shapes.push_back(std::move(ls));
 				}
 				// body first, then armor in slot order as found
@@ -145,7 +145,7 @@ namespace DCF
 					Highlight::Sync(a_id, shapes);
 				}
 				if (result.empty()) {
-					text = "No skinned shapes found.";
+					text = I18n::T("No skinned shapes found.");
 				}
 			}
 			std::string body;
@@ -224,7 +224,11 @@ namespace DCF
 			using namespace ImGuiMCP;
 			int cur = static_cast<int>(a_mode);
 			SetNextItemWidth(130.0f);
-			if (Combo(a_label, &cur, kModeNames, 4)) {
+			const char* names[4];
+			for (int i = 0; i < 4; ++i) {
+				names[i] = I18n::T(kModeNames[i]);
+			}
+			if (Combo(a_label, &cur, names, 4)) {
 				a_mode = static_cast<Mode>(cur);
 				return true;
 			}
@@ -245,7 +249,7 @@ namespace DCF
 			std::vector<std::string> labels;
 			for (auto id : ids) {
 				auto a = RE::TESForm::LookupByID<RE::Actor>(id);
-				labels.push_back(std::format("{} [{:08X}]", a ? a->GetDisplayFullName() : "(not loaded)", id));
+				labels.push_back(std::format("{} [{:08X}]", a ? a->GetDisplayFullName() : I18n::T("(not loaded)"), id));
 			}
 			RE::FormID shown;
 			{
@@ -262,29 +266,29 @@ namespace DCF
 			for (auto& t : labels) {
 				items.push_back(t.c_str());
 			}
-			if (Combo("Actor", &sel, items.data(), static_cast<int>(items.size()))) {
+			if (Combo(I18n::L("Actor").c_str(), &sel, items.data(), static_cast<int>(items.size()))) {
 				std::scoped_lock l(Listing::lock);
 				Listing::actor = ids[sel];
 				Paint::g_poseReset = true;
 				Listing::armors.clear();
-				Listing::note = "Loading...";
+				Listing::note = I18n::T("Loading...");
 				Listing::stale = true;
 			}
-			TextWrapped("Auto follows the main settings page. Changing a whole piece's mode also changes its shapes that had the "
-						"piece's previous mode; shapes set differently keep their own.");
+			TextWrapped("%s", I18n::T("Auto follows the main settings page. Changing a whole piece's mode also changes its shapes that had the "
+						"piece's previous mode; shapes set differently keep their own."));
 			int target = g_editShared ? 1 : 0;
-			Text("Changes apply to:");
+			Text("%s", I18n::T("Changes apply to:"));
 			SameLine();
-			if (RadioButton("This save", &target, 0)) {
+			if (RadioButton(I18n::L("This save").c_str(), &target, 0)) {
 				g_editShared = false;
 			}
 			SameLine();
-			if (RadioButton("All saves (shared file)", &target, 1)) {
+			if (RadioButton(I18n::L("All saves (shared file)").c_str(), &target, 1)) {
 				g_editShared = true;
 			}
 			if (IsItemHovered()) {
-				SetTooltip("Shared settings live in SKSE\\Plugins\\DynamicClippingFix_Overrides.json and apply to every save.\n"
-						   "A save's own settings win over them. Armor created in game can only be set per save.");
+				SetTooltip("%s", I18n::T("Shared settings live in SKSE\\Plugins\\DynamicClippingFix_Overrides.json and apply to every save.\n"
+						   "A save's own settings win over them. Armor created in game can only be set per save."));
 			}
 			SameLine();
 			{
@@ -292,7 +296,7 @@ namespace DCF
 				if (!glows) {
 					BeginDisabled();
 				}
-				const std::string label = glows ? std::format("Remove all glows ({})###clearglows", glows) : std::string("Remove all glows###clearglows");
+				const std::string label = (glows ? I18n::F("Remove all glows ({})", glows) : std::string(I18n::T("Remove all glows"))) + "###clearglows";
 				if (Button(label.c_str())) {
 					SKSE::GetTaskInterface()->AddTask([]() {
 						Highlight::Clear();  // every box unchecked, every glow stopped (all actors)
@@ -300,14 +304,14 @@ namespace DCF
 					});
 				}
 				if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-					SetTooltip("Unchecks every Glow and Glow piece box, for every actor, and removes their glows.");
+					SetTooltip("%s", I18n::T("Unchecks every Glow and Glow piece box, for every actor, and removes their glows."));
 				}
 				if (!glows) {
 					EndDisabled();
 				}
 			}
 			SameLine();
-			if (Button("Reload shared file")) {
+			if (Button(I18n::L("Reload shared file").c_str())) {
 				SKSE::GetTaskInterface()->AddTask([]() {
 					LoadShared();
 					ApplyModeChange();
@@ -323,7 +327,7 @@ namespace DCF
 					msg = Paint::g_message;
 				}
 				if (Paint::g_session) {
-					TextDisabled("Painting the keep-visible mask for '%s' in the mask painter window.", Paint::g_session->armorName.c_str());
+					TextDisabled("%s", I18n::F("Painting the keep-visible mask for '{}' in the mask painter window.", Paint::g_session->armorName).c_str());
 				} else if (!msg.empty()) {
 					TextDisabled("%s", msg.c_str());
 				}
@@ -342,8 +346,9 @@ namespace DCF
 			for (auto& a : armors) {
 				PushID(static_cast<int>(a.form));
 				const std::string header = a.isSkin ? std::format("{}###armor", a.name) :
-				                                      std::format("{}{}  [{:08X}, {}]  slots {}###armor", a.name, a.hasSave ? "  (this save)" : "",
-														  a.form, a.plugin, a.slots);
+				                                      std::format("{}{}  [{:08X}, {}]  {}###armor", a.name,
+														  a.hasSave ? std::string("  ") + I18n::T("(this save)") : std::string(), a.form, a.plugin,
+														  I18n::F("slots {}", a.slots));
 				if (CollapsingHeader(header.c_str())) {
 					if (!a.isSkin && a.item) {
 						std::vector<std::string> names;
@@ -353,14 +358,14 @@ namespace DCF
 							}
 						}
 						bool on = a.on;
-						if (Checkbox("Fix this piece", &on) && on != a.on) {
+						if (Checkbox(I18n::L("Fix this piece").c_str(), &on) && on != a.on) {
 							SetArmorOn(a.item, on);
 							ApplyModeChange();
 						}
 						SameLine();
-						TextDisabled("[%s]", kSourceNames[static_cast<int>(a.onSource)]);
+						TextDisabled("[%s]", I18n::T(kSourceNames[static_cast<int>(a.onSource)]));
 						if (IsItemHovered()) {
-							SetTooltip("Off: none of its shapes are changed and the body is not hidden under it.\nThe modes below are kept for when it is switched back on.");
+							SetTooltip("%s", I18n::T("Off: none of its shapes are changed and the body is not hidden under it.\nThe modes below are kept for when it is switched back on."));
 						}
 						if (!a.on) {
 							BeginDisabled();
@@ -371,7 +376,7 @@ namespace DCF
 							ApplyModeChange();
 						}
 						SameLine();
-						TextDisabled("[%s]", kSourceNames[static_cast<int>(a.source)]);
+						TextDisabled("[%s]", I18n::T(kSourceNames[static_cast<int>(a.source)]));
 						if (!a.on) {
 							EndDisabled();
 						}
@@ -385,23 +390,23 @@ namespace DCF
 							const std::string id = Highlight::Id(shown, a.form, "*");
 							bool              glow = Highlight::IsOn(id);
 							SameLine();
-							if (Checkbox("Glow piece", &glow)) {
+							if (Checkbox(I18n::L("Glow piece").c_str(), &glow)) {
 								Highlight::Set(shown, id, glow);
 							}
 							if (IsItemHovered()) {
-								SetTooltip("Visual aid only - not saved. The glow shows once the game is running\n(or while paused, if the game allows it).");
+								SetTooltip("%s", I18n::T("Visual aid only - not saved. The glow shows once the game is running\n(or while paused, if the game allows it)."));
 							}
 						}
 						if (a.canShare) {
-							if (Button("Save this piece to the shared file")) {
+							if (Button(I18n::L("Save this piece to the shared file").c_str())) {
 								SavePieceToShared(a.item, names);
 								ApplyModeChange();
 							}
 							if (IsItemHovered()) {
-								SetTooltip("Its current modes become the shared settings for every save,\nand this save's own settings for it are dropped.");
+								SetTooltip("%s", I18n::T("Its current modes become the shared settings for every save,\nand this save's own settings for it are dropped."));
 							}
 						} else {
-							TextDisabled("Created in game: settings are kept in this save only.");
+							TextDisabled("%s", I18n::T("Created in game: settings are kept in this save only."));
 						}
 						{
 							std::string bodyName;
@@ -413,10 +418,10 @@ namespace DCF
 							}
 							const auto k = ResolveKeep(a.item, bodyName, bodyId);
 							std::string label = k.has && !k.keep.empty() ?
-							                        std::format("Edit keep-visible mask ({} points, {})", k.keep.size(), kSourceNames[static_cast<int>(k.source)]) :
-							                        std::string("Paint keep-visible mask");
+							                        I18n::F("Edit keep-visible mask ({} points, {})", k.keep.size(), I18n::T(kSourceNames[static_cast<int>(k.source)])) :
+							                        std::string(I18n::T("Paint keep-visible mask"));
 							if (k.others) {
-								label += std::format("  [+{} for other '{}' bodies]", k.others, bodyName);
+								label += "  " + I18n::F("[+{} for other '{}' bodies]", k.others, bodyName);
 							}
 							label += "###keepmask";
 							if (Button(label.c_str())) {
@@ -428,17 +433,17 @@ namespace DCF
 								Paint::Begin(shown, a.item);
 							}
 							if (IsItemHovered()) {
-								SetTooltip("Paint body areas this piece must never hide (for outfits whose culling hides too much).\nSaved like the modes: this save or the shared file.");
+								SetTooltip("%s", I18n::T("Paint body areas this piece must never hide (for outfits whose culling hides too much).\nSaved like the modes: this save or the shared file."));
 							}
 						}
 						if (a.hasSave) {
 							SameLine();
-							if (Button("Use shared settings")) {
+							if (Button(I18n::L("Use shared settings").c_str())) {
 								ResetPieceToShared(a.item);
 								ApplyModeChange();
 							}
 							if (IsItemHovered()) {
-								SetTooltip("Drops this save's own settings for the piece.");
+								SetTooltip("%s", I18n::T("Drops this save's own settings for the piece."));
 							}
 						}
 					}
@@ -447,7 +452,7 @@ namespace DCF
 					for (auto& sh : a.shapes) {
 						PushID(row++);
 						if (sh.skin) {
-							TextDisabled("(body)");
+							TextDisabled("%s", I18n::T("(body)"));
 						} else {
 							// piece switched off: every shape shows off and cannot be changed; their own
 							// states are kept and come back when the piece is switched on again
@@ -464,10 +469,10 @@ namespace DCF
 							}
 							if (IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
 								if (a.on) {
-									SetTooltip("Fix this shape (%s)", kSourceNames[static_cast<int>(sh.onSource)]);
+									SetTooltip("%s", I18n::F("Fix this shape ({})", I18n::T(kSourceNames[static_cast<int>(sh.onSource)])).c_str());
 								} else {
-									SetTooltip("Off with the piece. Its own setting when the piece is on: %s (%s)", sh.on ? "on" : "off",
-										kSourceNames[static_cast<int>(sh.onSource)]);
+									SetTooltip("%s", I18n::F("Off with the piece. Its own setting when the piece is on: {} ({})", I18n::T(sh.on ? "on" : "off"),
+										I18n::T(kSourceNames[static_cast<int>(sh.onSource)])).c_str());
 								}
 							}
 							SameLine();
@@ -489,17 +494,25 @@ namespace DCF
 							const std::string id = Highlight::Id(shown, a.form, sh.key);
 							bool              glow = Highlight::IsOn(id);
 							SameLine();
-							if (Checkbox("Glow", &glow)) {
+							if (Checkbox(I18n::L("Glow").c_str(), &glow)) {
 								Highlight::Set(shown, id, glow);
 							}
 						}
 						if (!sh.skin) {
 							SameLine();
-							TextDisabled("[%s]", kSourceNames[static_cast<int>(sh.source)]);
+							TextDisabled("[%s]", I18n::T(kSourceNames[static_cast<int>(sh.source)]));
 						}
 						SameLine();
-						TextDisabled("%u vertices%s%s", sh.verts, sh.seeThrough ? std::format(", see-through ({})", sh.alphaInfo).c_str() : "",
-							sh.copies > 1 ? std::format(", attached {}x", sh.copies).c_str() : "");
+						{
+							std::string info = I18n::F("{} vertices", sh.verts);
+							if (sh.seeThrough) {
+								info += I18n::F(", see-through ({})", sh.alphaInfo);
+							}
+							if (sh.copies > 1) {
+								info += I18n::F(", attached {}x", sh.copies);
+							}
+							TextDisabled("%s", info.c_str());
+						}
 						TextDisabled("    %s", sh.effect.c_str());
 						PopID();
 					}

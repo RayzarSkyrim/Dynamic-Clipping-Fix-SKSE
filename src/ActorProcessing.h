@@ -96,6 +96,7 @@ namespace DCF
 		bool            used = true;     // false: left alone
 		bool            torso = false;   // belongs to the slot 32 piece
 		std::string     reason;
+		std::string     reasonUi;  // the reason in the menu language
 	};
 
 	// Body shape(s) among an item's shapes: by name, else the largest skin shape, else a

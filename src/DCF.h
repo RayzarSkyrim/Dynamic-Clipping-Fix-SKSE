@@ -1,6 +1,7 @@
 #pragma once
 
 // All of the plugin's modules, in dependency order.
+#include "Translation.h"
 #include "Settings.h"
 #include "ArmorOverrides.h"
 #include "Selection.h"

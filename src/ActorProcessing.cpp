@@ -267,9 +267,11 @@ namespace DCF
 				if (NameMatches(g->name.c_str(), ignoreNames)) {
 					e.used = false;
 					e.reason = "ignored by name list";
+					e.reasonUi = I18n::T(e.reason);
 				} else {
 					e.role = isBody(g) ? Role::kCullBody : Role::kReference;
 					e.reason = isBody(g) ? "body" : "body part";
+					e.reasonUi = I18n::T(e.reason);
 				}
 				entries.push_back(std::move(e));
 			}
@@ -308,27 +310,35 @@ namespace DCF
 				Mode eff = e.mode;
 				if (!pieceOn.on || !shapeOn.on) {
 					eff = Mode::kOff;
-					e.reason = std::format("fix switched off for the {} ({})", pieceOn.on ? "shape" : "piece",
-						kSourceNames[static_cast<int>(pieceOn.on ? shapeOn.source : pieceOn.source)]);
+					const auto* src = kSourceNames[static_cast<int>(pieceOn.on ? shapeOn.source : pieceOn.source)];
+					e.reason = std::format("fix switched off for the {} ({})", pieceOn.on ? "shape" : "piece", src);
+					e.reasonUi = pieceOn.on ? I18n::F("fix switched off for the shape ({})", I18n::T(src)) :
+					                          I18n::F("fix switched off for the piece ({})", I18n::T(src));
 				} else if (eff == Mode::kAuto) {
 					if (excludedSlot) {
 						eff = Mode::kOff;
 						e.reason = "auto: excluded slot";
+						e.reasonUi = I18n::T(e.reason);
 					} else if (NameMatches(name, ignoreNames)) {
 						eff = Mode::kOff;
 						e.reason = "auto: ignored by name list";
+						e.reasonUi = I18n::T(e.reason);
 					} else if (a_cfg.torsoMode != 0) {
 						eff = Mode::kPush;
 						e.reason = "auto";
+						e.reasonUi = I18n::T(e.reason);
 					} else if (e.seeThrough && a_cfg.alphaPush) {
 						eff = Mode::kPush;  // the body must stay visible under lace or sheer parts: push instead
 						e.reason = "auto: see-through, pushed out instead of hiding the body";
+						e.reasonUi = I18n::T(e.reason);
 					} else {
 						eff = Mode::kHide;
 						e.reason = "auto";
+						e.reasonUi = I18n::T(e.reason);
 					}
 				} else {
 					e.reason = std::format("set ({})", kSourceNames[static_cast<int>(e.source)]);
+					e.reasonUi = I18n::F("set ({})", I18n::T(kSourceNames[static_cast<int>(e.source)]));
 				}
 				if (eff == Mode::kOff) {
 					e.used = false;

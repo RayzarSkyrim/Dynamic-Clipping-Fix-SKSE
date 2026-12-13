@@ -28,6 +28,7 @@
 #include <numbers>
 #include <optional>
 #include <queue>
+#include <regex>
 #include <set>
 #include <string>
 #include <thread>
