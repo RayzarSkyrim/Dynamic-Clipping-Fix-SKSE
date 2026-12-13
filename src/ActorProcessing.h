@@ -59,6 +59,7 @@ namespace DCF
 
 	void RevertActor(RE::FormID a_id);
 
+	bool HasLightingShader(RE::BSGeometry* a_geom);
 	bool IsSkinShape(RE::BSGeometry* a_geom);
 
 	bool SkipSlot(std::uint32_t a_index);

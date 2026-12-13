@@ -104,6 +104,12 @@ namespace DCF
 		SetTracked(a_id, false);
 	}
 
+	bool HasLightingShader(RE::BSGeometry* a_geom)
+	{
+		auto* sp = a_geom->GetGeometryRuntimeData().shaderProperty.get();
+		return sp && netimmerse_cast<RE::BSLightingShaderProperty*>(sp) != nullptr;
+	}
+
 	bool IsSkinShape(RE::BSGeometry* a_geom)
 	{
 		auto prop = a_geom->GetGeometryRuntimeData().shaderProperty.get();
@@ -218,6 +224,7 @@ namespace DCF
 			const bool hasBody = bodyItem && obj.item == bodyItem;  // every copy of the slot 32 item
 
 			std::vector<RE::BSGeometry*> skinShapes, otherShapes;
+			std::vector<std::string>     unlit;  // shapes without a lighting shader: never handled
 			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* g) -> RE::BSVisit::BSVisitControl {
 				if (!g || !seenGeoms.insert(g).second || g->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
 					return RE::BSVisit::BSVisitControl::kContinue;
@@ -225,13 +232,29 @@ namespace DCF
 				if (!g->GetGeometryRuntimeData().skinInstance) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
+				// Only shapes drawn with a lighting shader are real surfaces. Shapes with no shader or
+				// another shader type (physics proxies such as VirtualBody / VirtualGround, effect
+				// layers) are dropped here, before any name list, mode or saved override is looked at,
+				// so nothing is ever applied to them and they are not listed anywhere.
+				if (!HasLightingShader(g)) {
+					unlit.emplace_back(g->name.c_str());
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
 				(IsSkinShape(g) ? skinShapes : otherShapes).push_back(g);
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
 
-			if (!t_quiet)
-			logger::info("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
-				obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size());
+			if (!t_quiet) {
+				std::string skipped;
+				if (!unlit.empty()) {
+					skipped = std::format(", {} skipped (no lighting shader):", unlit.size());
+					for (auto& n : unlit) {
+						skipped += std::format(" '{}'", n);
+					}
+				}
+				logger::info("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes{}", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
+					obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size(), skipped);
+			}
 
 			// the largest-skin-shape fallback only for the slot 32 attachment itself, so a hands or
 			// feet mesh of the same item is never taken for the body
