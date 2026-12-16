@@ -20,6 +20,8 @@ namespace DCF
 			bool          on = true;
 			Source        onSource = Source::kDefault;
 			std::string   key;  // normalized name, as stored
+			OwnWeights    weights;              // its own bone weight setting
+			bool          weightsOn = false;    // bone weight matching in effect for it
 			std::string   effect;
 			std::vector<RE::NiPointer<RE::BSGeometry>> geoms;  // every attached copy (for the glow)
 		};
@@ -37,6 +39,8 @@ namespace DCF
 			Source              onSource = Source::kDefault;
 			Mode                mode = Mode::kAuto;
 			Source              source = Source::kDefault;
+			OwnWeights          weights;               // the piece's own bone weight setting
+			bool                weightsGlobal = false;  // the main setting
 			const RE::TESForm*  item = nullptr;
 			std::vector<LShape> shapes;
 		};

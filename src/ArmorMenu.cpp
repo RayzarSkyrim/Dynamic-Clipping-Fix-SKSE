@@ -76,6 +76,8 @@ namespace DCF
 							const auto ro = ResolveArmorOn(e.item);
 							a.on = ro.on;
 							a.onSource = ro.source;
+							a.weights = PieceWeights(e.item);
+							a.weightsGlobal = cfg.weightMatch;
 							std::scoped_lock ol(g_ovLock);
 							a.hasSave = g_overrides.contains(form);
 						}
@@ -101,6 +103,10 @@ namespace DCF
 					ls.on = e.on;
 					ls.onSource = e.onSource;
 					ls.key = e.key;
+					if (e.item && !e.skin) {
+						ls.weights = ShapeWeights(e.item, e.key);
+						ls.weightsOn = e.weights;
+					}
 					ls.geoms.emplace_back(e.geom);
 					std::string what;
 					if (!e.used) {
@@ -121,16 +127,19 @@ namespace DCF
 							break;
 						}
 					}
-					bool applied = false;
+					bool          applied = false;
+					std::uint32_t matched = 0;
 					if (st != g_states.end()) {
 						for (auto& m : st->second.mods) {
 							if (m.geom.get() == e.geom && m.skin && m.ours && m.skin->skinPartition.get() == m.ours.get()) {
 								applied = true;
+								matched = m.weights ? static_cast<std::uint32_t>(m.weights->verts.size()) : 0;
 							}
 						}
 					}
-					ls.effect = std::format("{}{}{}", I18n::T(what), e.reasonUi.empty() || e.skin ? "" : " - " + e.reasonUi,
-						applied ? std::string(" - ") + I18n::T("applied") : std::string());
+					ls.effect = std::format("{}{}{}{}", I18n::T(what), e.reasonUi.empty() || e.skin ? "" : " - " + e.reasonUi,
+						applied ? std::string(" - ") + I18n::T("applied") : std::string(),
+						matched ? std::string(" - ") + I18n::F("bone weights matched on {} vertices", matched) : std::string());
 					ait->shapes.push_back(std::move(ls));
 				}
 				// body first, then armor in slot order as found
@@ -218,6 +227,21 @@ namespace DCF
 
 	namespace Menu
 	{
+
+		// Bone weight matching: Default (follows the next level up, shown in brackets), On, Off.
+		bool WeightsCombo(const char* a_id, std::optional<bool>& a_value, bool a_inherited, float a_width)
+		{
+			using namespace ImGuiMCP;
+			int               cur = !a_value ? 0 : (*a_value ? 1 : 2);
+			const std::string def = I18n::F("Default ({})", I18n::T(a_inherited ? "on" : "off"));
+			const char*       names[3] = { def.c_str(), I18n::T("On"), I18n::T("Off") };
+			SetNextItemWidth(a_width);
+			if (Combo(a_id, &cur, names, 3)) {
+				a_value = cur == 0 ? std::nullopt : std::optional<bool>(cur == 1);
+				return true;
+			}
+			return false;
+		}
 
 		bool ModeCombo(const char* a_label, Mode& a_mode)
 		{
@@ -377,6 +401,21 @@ namespace DCF
 						}
 						SameLine();
 						TextDisabled("[%s]", I18n::T(kSourceNames[static_cast<int>(a.source)]));
+						Text("%s", I18n::T("Bone weights"));
+						SameLine();
+						{
+							auto v = a.weights.on;
+							if (WeightsCombo("##pieceweights", v, a.weightsGlobal, 150.0f) && v != a.weights.on) {
+								SetArmorWeights(a.item, v);
+								ApplyModeChange();
+							}
+							if (IsItemHovered()) {
+								SetTooltip("%s", I18n::T("Match this piece's bone weights to the body (animation clipping).\n"
+										   "Default follows the main Settings page. Shapes can be set on their own below."));
+							}
+							SameLine();
+							TextDisabled("[%s]", a.weights.on ? I18n::T(kSourceNames[static_cast<int>(a.weights.source)]) : I18n::T("main setting"));
+						}
 						if (!a.on) {
 							EndDisabled();
 						}
@@ -483,6 +522,20 @@ namespace DCF
 							if (ModeCombo("##mode", m) && m != sh.mode && a.item) {
 								SetShapeMode(a.item, sh.key, m);
 								ApplyModeChange();
+							}
+							SameLine();
+							{
+								auto       v = sh.weights.on;
+								const bool inherited = a.weights.on ? *a.weights.on : a.weightsGlobal;
+								if (WeightsCombo("##shapeweights", v, inherited, 120.0f) && v != sh.weights.on && a.item) {
+									SetShapeWeights(a.item, sh.key, v);
+									ApplyModeChange();
+								}
+								if (IsItemHovered()) {
+									SetTooltip("%s", I18n::F("Bone weights for this shape: {} ({}). Default follows the piece.",
+										I18n::T(sh.weightsOn ? "on" : "off"),
+										sh.weights.on ? I18n::T(kSourceNames[static_cast<int>(sh.weights.source)]) : I18n::T("from the piece or the main setting")).c_str());
+								}
 							}
 							if (!sh.on || !a.on) {
 								EndDisabled();

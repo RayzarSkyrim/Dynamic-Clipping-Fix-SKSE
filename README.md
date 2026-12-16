@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.0.1 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.0.2 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -18,6 +18,7 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [How it works](#how-it-works)
+  - [Bone weight matching](#bone-weight-matching)
 - [The menu](#the-menu)
   - [Settings page](#settings-page)
   - [Equipped armor page](#equipped-armor-page)
@@ -75,6 +76,8 @@ The `Translations` folder is optional: without it the menus are in English. See 
 4. The results are written into private copies of the affected meshes. Unchanged results are cached, so re-equipping or reloading is fast.
 5. After body morph changes, the plugin waits until the updates stop (1 second by default), then recomputes – only if the morph values actually changed.
 6. A few seconds after a save is loaded (5 by default, adjustable), every handled actor is fully redone once more, after body morphs and late equipment have settled.
+7. **(EXPERIMENTAL)** Some mods update a shape's vertices in place instead of rebuilding it, which wipes the push without any notice. Pushed shapes are checked for this whenever a rebuild is reported, and every few seconds (3 by default, adjustable); a lost push is put back, and a refresh never subtracts a push that is no longer there, so pieces no longer sink into the body and pop back out after a morph update.
+8. **Bone weights (EXPERIMENTAL, optional, off by default):** pieces can also take the body's bone weights where they sit close to it, so they move with the body in animations instead of drifting into it (see [Bone weight matching](#bone-weight-matching)).
 
 **Shapes that are never touched**, whatever their mode, the name lists or the settings files say. They are not listed on the Equipped armor page, and the log names them on each slot's line:
 
@@ -85,6 +88,21 @@ The `Translations` folder is optional: without it the menus are in English. See 
 **Meshes split into partitions:** some outfits keep a separate copy of their vertices for each partition while all partitions draw from one buffer on the graphics card. These are pushed too: each vertex gets one push (from the partition that draws it, the largest if several do), written into every copy.
 
 Jewelry slots (35 amulet, 36 ring, 42 circlet) are left alone in Auto mode by default. Hands and feet have their own, smaller push limits so glove fingers and toe caps don't balloon.
+
+### Bone weight matching
+
+> **EXPERIMENTAL.** New in 1.0.2 and not yet widely tested. Leave it off unless a piece clips in animation, and report anything odd with the log.
+
+Culling and pushing fix clipping in the default pose. In animation, a piece can still clip if its vertices follow different bones than the body under them. With bone weight matching switched on, each piece vertex close to the body takes the body's bone weights at the nearest body point, so the two move together.
+
+- **Off by default.** Switch it on for everything on the Settings page, or per piece and per shape on the Equipped armor page (*Default* follows the next level up: shape → piece → Settings page). A piece or shape set to *On* uses it even while the main switch is off.
+- Works for pieces that **hide the body** and pieces that are **pushed out**. Hide-body pieces get their own copy of the mesh for this, like pushed pieces.
+- **Only bones both meshes use** are matched, compared by the skeleton bone itself rather than by name, so an armor's own physics copy of a bone is never mistaken for the body's.
+- **Physics bones are left alone.** Bones listed under *Physics bones* (default: SMP's renamed copies, `hdtSSEPhysics_AutoRename`) are never copied from the body; the piece's weights on them, and on bones the body doesn't use (skirt, cape or other piece-only bones), are kept. Vertices mostly moved by such bones are not changed.
+- **Left alone where the body moves differently:** if more than a set share of the body's weight at that point is on bones the piece doesn't have (or on physics bones), the vertex keeps its own weights – a partial copy would move differently from the body.
+- **Full match** within *Full match within* of the body, fading back to the piece's own weights over *Fade out over*. Positions are not moved: the game stores skinned vertices in the default pose, so new weights change only how a vertex follows the skeleton.
+- Weights are written only in the form the game already uses for that mesh (checked against the mesh's own skin data); if that can't be confirmed, the shape's weights are left unchanged and the log says so. At most four bones per vertex, and only bones its partition can address.
+- Like the push, matched weights are put back when another mod rebuilds or rewrites the shape (RaceMenu body morphs included), and they are undone when the piece is unequipped, switched off or set back.
 
 ---
 
@@ -104,6 +122,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Outfit shapes in Auto mode | *Hide the body under them* or *Push them out*. Shapes given their own mode on the Equipped armor page keep it. |
 | Who is affected | *Player only*, *Player + selected actors*, or *All nearby actors*. |
 | Redo shapes other mods rebuild | Re-applies the fix after RaceMenu body morph updates, equipping, closing inventory-type menus and 3D updates. |
+| Check for silent rewrites every (s) | EXPERIMENTAL. Shown under *Redo shapes other mods rebuild*. Every this many seconds, the shapes this mod changed are checked for vertices another mod rewrote in place without any notice (for example RaceMenu versions without the shape callback updating body morphs). A lost push is put back. 0 = off. |
 | Update after body morph changes / Delay | Recomputes once morph updates have stopped for the delay. |
 | Refresh after loading a save | Seconds after a save loads before everyone handled is fully redone once (0 = off). |
 | Include the player | Whether the player is handled. |
@@ -132,6 +151,16 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Only push away from body parts on the same bones | Stops arm pieces being pushed away from the chest, boot tops from the belly, etc. |
 | Hands and feet | Separate clearance, maximum push and maximum depth for parts weighted to hand, finger, foot and toe bones. |
 
+**Bone weights (animation clipping)** – EXPERIMENTAL, see [Bone weight matching](#bone-weight-matching)
+
+| Setting | What it does |
+|---|---|
+| Match armor bone weights to the body | Main switch, **off** by default. Pieces and shapes set to *On* on the Equipped armor page use it anyway. |
+| Full match within | Piece vertices this close to the body take the body's weights completely. |
+| Fade out over | Further out, the match fades back to the piece's own weights over this distance. |
+| Leave alone where the body uses other bones (share) | A vertex is left as it is when more than this share of the body's weight there is on bones the piece doesn't have, or on physics bones. |
+| Physics bones (never matched) | Bone names driven by physics (comma separated, partial, not case-sensitive). The piece's weights on them are kept. |
+
 **Shape names** (comma separated, partial, not case-sensitive)
 
 | Field | Default | Meaning |
@@ -159,12 +188,13 @@ For each armor piece:
 |---|---|
 | Fix this piece | Turns the fix on or off for the whole piece. When off, none of its shapes change and the body isn't hidden under it; the modes below are kept for when it's turned back on. |
 | Whole piece | Mode for the whole piece. Changing it also changes shapes that had the piece's previous mode; shapes set differently keep their own. |
+| Bone weights | [Bone weight matching](#bone-weight-matching) for the piece: *Default* (follows the Settings page, shown in brackets), *On* or *Off*. |
 | Glow piece | Highlights the piece in game. Visual aid only – never saved, cleared when a save is loaded. |
 | Save this piece to the shared file | Copies this piece's current settings (modes, toggles and masks) into the shared file and drops this save's own settings for it. |
 | Paint / Edit keep-visible mask | Opens the [mask painter](#keep-visible-mask-painter). |
 | Use shared settings | Drops this save's own settings for the piece. |
 
-For each shape: an on/off toggle, a mode, a **Glow** checkbox, and its vertex count. The label in brackets shows where each value comes from: `default`, `shared`, `shared, from base armor` or `this save`.
+For each shape: an on/off toggle, a mode, a bone weights choice (*Default* follows the piece), a **Glow** checkbox, and its vertex count. Shapes with matched weights say so, with the number of vertices changed. The label in brackets shows where each value comes from: `default`, `shared`, `shared, from base armor` or `this save`.
 
 ### Keep-visible mask painter
 
@@ -293,6 +323,7 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `TorsoMode` | `0` | Auto shapes: 0 hide body · 1 push out |
 | `MatchBones` | `1` | 0 / 1 |
 | `WatchRebuilds` | `1` | 0 / 1 |
+| `PeriodicCheckInterval` | `3.0` | 0 – 30 seconds (0 = off); only while `WatchRebuilds` is on |
 | `CoverDistance` | `3.00` | 0.1 – 20 |
 | `LimbCoverDistance` | `1.50` | 0.1 – 10 |
 | `CullMargin` | `2.00` | 0 – 20 |
@@ -317,6 +348,11 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `IgnoreShapeNames` | `cape,cloak,hair,virtual,collar` | comma separated |
 | `ExcludeSlots` | `35,36,42` | slot numbers 30–61 |
 | `HighlightColor` | `00E5FF` | glow color, RRGGBB |
+| `BoneWeightMatching` | `0` | 0 / 1 – main switch for [bone weight matching](#bone-weight-matching) |
+| `BoneWeightDistance` | `1.50` | 0 – 10 |
+| `BoneWeightFade` | `1.50` | 0 – 10 |
+| `BoneWeightMaxLost` | `0.30` | 0 – 1 |
+| `PhysicsBoneNames` | `hdtSSEPhysics_AutoRename` | comma separated |
 | `HighlightShaderSource` | *(empty)* | effect shader to copy for the glow: EditorID or `Plugin.esp\|LocalID`; empty tries a few vanilla ones |
 
 Distances are in Skyrim units (about 1.4 cm each).
@@ -340,6 +376,10 @@ Distances are in Skyrim units (about 1.4 cm each).
         "navel": "Push out"
       },
       "shapesEnabled": {
+        "navel": false
+      },
+      "boneWeights": true,
+      "shapesBoneWeights": {
         "navel": false
       },
       "keepVisible": {
@@ -378,6 +418,8 @@ Distances are in Skyrim units (about 1.4 cm each).
 | `enabled` | *Fix this piece*. |
 | `shapes` | Per-shape mode, keyed by shape name as shown on the Equipped armor page (form IDs inside shape names are stored as `(Plugin.esp\|LocalID)` so they survive load order changes). |
 | `shapesEnabled` | Per-shape on/off. |
+| `boneWeights` | Bone weight matching for the piece (`true` / `false`; missing = the Settings page). |
+| `shapesBoneWeights` | Bone weight matching per shape (missing = the piece's setting). |
 | `keepVisible` | Painted masks per body shape name, one per body build: the body's vertex count, triangle count and signature, and the painted vertex numbers as ranges. A single object instead of a list (older files) is still read. |
 
 All fields are optional; anything missing uses the default.
@@ -388,7 +430,7 @@ All fields are optional; anything missing uses the default.
 
 - **Body morph mods** (OBody, RaceMenu sliders, others using RaceMenu's BodyMorph interface): supported. The plugin watches morph updates and recomputes after they settle.
 - **Mods that rebuild body or armor meshes at runtime**: the plugin notices when a shape is replaced and redoes it (*Redo shapes other mods rebuild*). If another mod replaces a shape the plugin already changed, that shape is left alone rather than fought over.
-- **Physics (SMP/CBPC)**: only the mesh data the game draws is changed; physics bones are untouched. Physics proxy shapes without a lighting shader are ignored.
+- **Physics (SMP/CBPC)**: only the mesh data the game draws is changed; physics bones are untouched. With bone weight matching, a piece's weights on physics bones are kept (see *Physics bones*). Physics proxy shapes without a lighting shader are ignored.
 - **[Penetration Physics](https://www.nexusmods.com/skyrimspecialedition/mods/172002)**: its cum layers are never touched (see *Shapes that are never touched*).
 - **RaceMenu overlays** (tattoos, body paint): never touched; on the body they follow the culling.
 - **Mesh replacers and body types**: work as long as the body's shape name matches one of the *Body shapes* names.
@@ -407,6 +449,9 @@ All fields are optional; anything missing uses the default.
 | Too much body hidden (e.g. a gap under the chest) | Paint a keep-visible mask for the piece, or set it to *Push out*. |
 | Lace / sheer piece shows no body underneath | Keep *See-through shapes are pushed out instead of hiding the body* on, or set the shape to *Push out*. |
 | Glove fingers or boots bulge | Lower the *Hands/feet* limits, or set *Hands/feet maximum push* to 0. |
+| A piece clips into the body only while moving (animations) | Switch on *Match armor bone weights to the body*, or set the piece to *On* under *Bone weights*. The log lists how many vertices were matched per shape and why others were left alone. |
+| A piece moves oddly after matching bone weights (stretching, physics parts stiff) | Set that shape's *Bone weights* to *Off*, add its physics bones to *Physics bones*, or lower *Full match within*. |
+| A piece sinks into the body for a moment after a body morph change, then pops back out | Keep *Redo shapes other mods rebuild* on and lower *Check for silent rewrites every (s)*. |
 | A piece is pushed in odd directions | Switch *Push style* to *Even*, or lower *Maximum push*. |
 | Nothing happens for an NPC | Check *Who is affected*, or aim at them and press the toggle key. |
 | A mask doesn't apply | The worn body is a different shape name or build from the one it was painted on – the log says so, and the Edit button shows masks stored for other builds. Paint one for the current body; the others are kept. |

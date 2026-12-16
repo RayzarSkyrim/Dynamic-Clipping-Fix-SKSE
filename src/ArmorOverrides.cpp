@@ -44,7 +44,8 @@ namespace DCF
 
 	bool EmptyOverride(const ArmorOverride& a_o)
 	{
-		return !a_o.mode && a_o.shapes.empty() && !a_o.enabled && a_o.shapeEnabled.empty() && a_o.keep.empty();
+		return !a_o.mode && a_o.shapes.empty() && !a_o.enabled && a_o.shapeEnabled.empty() && a_o.keep.empty() && !a_o.weights &&
+		       a_o.shapeWeights.empty();
 	}
 
 	// "0-5,9,12-20"
@@ -211,6 +212,50 @@ namespace DCF
 			return { *it->second.enabled, Source::kSave };
 		}
 		return SharedArmorOnLocked(a_item);
+	}
+
+	OwnWeights PieceWeights(const RE::TESForm* a_item)
+	{
+		std::scoped_lock l(g_ovLock);
+		if (auto it = g_overrides.find(a_item->GetFormID()); it != g_overrides.end() && it->second.weights) {
+			return { it->second.weights, Source::kSave };
+		}
+		bool viaT = false;
+		if (auto* sh = SharedFor(a_item, viaT); sh && sh->weights) {
+			return { sh->weights, viaT ? Source::kSharedTemplate : Source::kShared };
+		}
+		return {};
+	}
+
+	OwnWeights ShapeWeights(const RE::TESForm* a_item, const std::string& a_shape)
+	{
+		std::scoped_lock l(g_ovLock);
+		if (auto it = g_overrides.find(a_item->GetFormID()); it != g_overrides.end()) {
+			if (auto sit = it->second.shapeWeights.find(a_shape); sit != it->second.shapeWeights.end()) {
+				return { sit->second, Source::kSave };
+			}
+		}
+		bool viaT = false;
+		if (auto* sh = SharedFor(a_item, viaT)) {
+			if (auto sit = sh->shapeWeights.find(a_shape); sit != sh->shapeWeights.end()) {
+				return { sit->second, viaT ? Source::kSharedTemplate : Source::kShared };
+			}
+		}
+		return {};
+	}
+
+	ResolvedWeights ResolveWeights(const RE::TESForm* a_item, const std::string& a_shape, bool a_global)
+	{
+		if (!a_item) {
+			return { a_global, Source::kDefault, 0 };
+		}
+		if (auto s = ShapeWeights(a_item, a_shape); s.on) {
+			return { *s.on, s.source, 2 };
+		}
+		if (auto p = PieceWeights(a_item); p.on) {
+			return { *p.on, p.source, 1 };
+		}
+		return { a_global, Source::kDefault, 0 };
 	}
 
 	// The piece's mask for this body (name and build); this save's mask wins over the shared one.
@@ -406,6 +451,17 @@ namespace DCF
 							}
 						}
 					}
+					if (a.value.HasMember("boneWeights") && a.value["boneWeights"].IsBool()) {
+						o.weights = a.value["boneWeights"].GetBool();
+					}
+					if (a.value.HasMember("shapesBoneWeights") && a.value["shapesBoneWeights"].IsObject()) {
+						auto& sw = a.value["shapesBoneWeights"];
+						for (auto wit = sw.MemberBegin(); wit != sw.MemberEnd(); ++wit) {
+							if (wit->value.IsBool()) {
+								o.shapeWeights[wit->name.GetString()] = wit->value.GetBool();
+							}
+						}
+					}
 					if (a.value.HasMember("shapes") && a.value["shapes"].IsObject()) {
 						auto& shapes = a.value["shapes"];
 						for (auto sit = shapes.MemberBegin(); sit != shapes.MemberEnd(); ++sit) {
@@ -499,6 +555,19 @@ namespace DCF
 				}
 				w.EndObject();
 			}
+			if (o.weights) {
+				w.Key("boneWeights");
+				w.Bool(*o.weights);
+			}
+			if (!o.shapeWeights.empty()) {
+				w.Key("shapesBoneWeights");
+				w.StartObject();
+				for (auto& [name, on] : o.shapeWeights) {
+					w.Key(name.c_str());
+					w.Bool(on);
+				}
+				w.EndObject();
+			}
 			w.EndObject();
 		}
 		w.EndObject();
@@ -540,6 +609,19 @@ namespace DCF
 			}
 			if (o.enabled && *o.enabled == SharedArmorOnLocked(a_item).on) {
 				o.enabled.reset();
+			}
+			bool        viaT = false;
+			const auto* sh = SharedFor(a_item, viaT);
+			for (auto sit = o.shapeWeights.begin(); sit != o.shapeWeights.end();) {
+				bool same = false;
+				if (sh) {
+					auto x = sh->shapeWeights.find(sit->first);
+					same = x != sh->shapeWeights.end() && x->second == sit->second;
+				}
+				sit = same ? o.shapeWeights.erase(sit) : std::next(sit);
+			}
+			if (o.weights && sh && sh->weights && *sh->weights == *o.weights) {
+				o.weights.reset();
 			}
 			if (EmptyOverride(o)) {
 				g_overrides.erase(it);
@@ -658,6 +740,43 @@ namespace DCF
 		}
 	}
 
+	void SetArmorWeights(const RE::TESForm* a_item, std::optional<bool> a_on)
+	{
+		const bool shared = g_editShared && CanShare(a_item);
+		std::scoped_lock l(g_ovLock);
+		TargetLocked(a_item, shared).weights = a_on;
+		if (shared) {
+			if (auto it = g_overrides.find(a_item->GetFormID()); it != g_overrides.end()) {
+				it->second.weights.reset();
+			}
+		}
+		PruneLocked(a_item->GetFormID(), a_item, FormKey(a_item));
+		if (shared) {
+			WriteSharedLocked();
+		}
+	}
+
+	void SetShapeWeights(const RE::TESForm* a_item, const std::string& a_shape, std::optional<bool> a_on)
+	{
+		const bool shared = g_editShared && CanShare(a_item);
+		std::scoped_lock l(g_ovLock);
+		auto&            t = TargetLocked(a_item, shared);
+		if (a_on) {
+			t.shapeWeights[a_shape] = *a_on;
+		} else {
+			t.shapeWeights.erase(a_shape);
+		}
+		if (shared) {
+			if (auto it = g_overrides.find(a_item->GetFormID()); it != g_overrides.end()) {
+				it->second.shapeWeights.erase(a_shape);
+			}
+		}
+		PruneLocked(a_item->GetFormID(), a_item, FormKey(a_item));
+		if (shared) {
+			WriteSharedLocked();
+		}
+	}
+
 	void SetKeep(const RE::TESForm* a_item, const std::string& a_body, const BodyId& a_id, std::vector<std::uint32_t> a_keep)
 	{
 		const bool shared = g_editShared && CanShare(a_item);
@@ -695,12 +814,13 @@ namespace DCF
 		if (!CanShare(a_item)) {
 			return;
 		}
-		std::vector<std::tuple<std::string, Mode, bool>> modes;
+		std::vector<std::tuple<std::string, Mode, bool, std::optional<bool>>> modes;
 		for (auto& n : a_shapes) {
-			modes.push_back({ n, ResolveShape(a_item, n).mode, ResolveShapeOn(a_item, n).on });
+			modes.push_back({ n, ResolveShape(a_item, n).mode, ResolveShapeOn(a_item, n).on, ShapeWeights(a_item, n).on });
 		}
 		const auto armorMode = ResolveArmor(a_item).mode;
 		const auto armorOn = ResolveArmorOn(a_item).on;
+		const auto armorWeights = PieceWeights(a_item).on;
 		std::map<std::string, std::vector<KeepMask>> saveKeep;
 		{
 			std::scoped_lock l(g_ovLock);
@@ -719,12 +839,18 @@ namespace DCF
 				}
 			}
 		}
-		for (auto& [n, m, on] : modes) {
+		for (auto& [n, m, on, wt] : modes) {
 			o.shapes[n] = m;
 			o.shapeEnabled[n] = on;
+			if (wt) {
+				o.shapeWeights[n] = *wt;
+			} else {
+				o.shapeWeights.erase(n);
+			}
 		}
 		o.mode = armorMode;
 		o.enabled = armorOn;
+		o.weights = armorWeights;
 		g_overrides.erase(a_item->GetFormID());
 		PruneLocked(a_item->GetFormID(), a_item, FormKey(a_item));
 		WriteSharedLocked();

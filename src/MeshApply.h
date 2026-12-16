@@ -17,6 +17,8 @@ namespace DCF
 		std::vector<std::uint8_t> culled;
 		std::vector<Vec>          disp;
 		std::uint32_t             changed = 0;
+		std::shared_ptr<WeightPatch> weights;
+		std::uint32_t             weightChanged = 0;
 	};
 
 	extern std::mutex                                     g_cacheLock;

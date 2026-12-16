@@ -154,8 +154,24 @@ namespace DCF
 	}
 
 	// Main thread only: copies what Decode needs. No conversions here.
+	void ApplyPatchBytes(const Layout& a_l, const WeightPatch& a_p, bool a_ours)
+	{
+		if (!a_l.hasSkin || a_p.verts.empty()) {
+			return;
+		}
+		const auto& bytes = a_ours ? a_p.ours : a_p.orig;
+		for (auto& blk : a_l.blocks) {
+			// patch vertices are ascending; find the first one inside this block
+			auto k = static_cast<std::size_t>(std::lower_bound(a_p.verts.begin(), a_p.verts.end(), blk.offset) - a_p.verts.begin());
+			for (; k < a_p.verts.size() && a_p.verts[k] < blk.offset + blk.count; ++k) {
+				const auto l = a_p.verts[k] - blk.offset;
+				std::memcpy(blk.raw + static_cast<std::size_t>(l) * a_l.stride + a_l.skinOffset, bytes[k].data(), sizeof(SkinBytes));
+			}
+		}
+	}
+
 	bool Capture(RE::BSGeometry* a_geom, RE::NiSkinPartition* a_base, Role a_role, RawShape& a_out, std::string& a_why,
-		const std::vector<Vec>* a_minus)
+		const std::vector<Vec>* a_minus, const WeightPatch* a_skinOrig)
 	{
 		auto& gd = a_geom->GetGeometryRuntimeData();
 		auto  skin = gd.skinInstance.get();
@@ -172,6 +188,9 @@ namespace DCF
 			auto& blk = L.blocks[i];
 			a_out.blockData[i].assign(blk.raw, blk.raw + static_cast<std::size_t>(blk.count) * L.stride);
 			blk.raw = a_out.blockData[i].data();
+		}
+		if (a_skinOrig) {
+			ApplyPatchBytes(L, *a_skinOrig, false);  // read with the shape's own weights
 		}
 		a_out.parts.resize(a_base->numPartitions);
 		for (std::uint32_t p = 0; p < a_base->numPartitions; ++p) {
@@ -195,6 +214,7 @@ namespace DCF
 				a_out.bones[b].t = bone->world * data->GetBoneDataSkinToBone(b);
 				a_out.bones[b].ok = true;
 				a_out.bones[b].name = bone->name.c_str();
+				a_out.bones[b].node = bone;
 			}
 			if (auto* vw = data->GetBoneDataBoneVertData(b)) {
 				a_out.weights[b].assign(vw, vw + data->GetBoneDataVerts(b));
@@ -499,6 +519,110 @@ namespace DCF
 		a_out.fullPrec = L.fullPrec;
 		if (found) {
 			pose(used, world, rot, &a_out.bones);  // only to learn each vertex's main bones
+		}
+		a_out.boneNode.resize(nb);
+		a_out.boneName.resize(nb);
+		for (std::uint32_t b = 0; b < nb; ++b) {
+			a_out.boneNode[b] = a_raw.bones[b].ok ? a_raw.bones[b].node : nullptr;
+			a_out.boneName[b] = a_raw.bones[b].name;
+		}
+		a_out.matchWeights = a_raw.matchWeights;
+		if (a_raw.matchWeights && L.hasSkin) {
+			// --- skinning bytes, partition bone lists, and which vertices share a slot in a GPU buffer
+			a_out.origSkin.resize(L.total);
+			for (auto& blk : L.blocks) {
+				for (std::uint32_t l = 0; l < blk.count; ++l) {
+					std::memcpy(a_out.origSkin[blk.offset + l].data(), blk.raw + static_cast<std::size_t>(l) * L.stride + L.skinOffset, sizeof(SkinBytes));
+				}
+			}
+			a_out.partBones.resize(a_raw.parts.size());
+			for (std::uint32_t p = 0; p < a_raw.parts.size(); ++p) {
+				a_out.partBones[p] = a_raw.parts[p].bones;
+			}
+			a_out.wgroup.resize(L.total);
+			{
+				std::unordered_map<RE::ID3D11Buffer*, std::uint64_t> bufIds;
+				std::unordered_map<std::uint64_t, std::uint32_t>     slots;
+				for (std::uint32_t bi = 0; bi < L.blocks.size(); ++bi) {
+					auto&         blk = L.blocks[bi];
+					std::uint64_t id;
+					if (blk.localIndices || !blk.vertexBuffer) {
+						id = 0x100000000ull + bi;  // a block of its own
+					} else {
+						id = bufIds.try_emplace(blk.vertexBuffer, bufIds.size()).first->second;
+					}
+					for (std::uint32_t l = 0; l < blk.count; ++l) {
+						const auto key = (id << 24) ^ l;
+						a_out.wgroup[blk.offset + l] = slots.try_emplace(key, static_cast<std::uint32_t>(slots.size())).first->second;
+					}
+				}
+				a_out.groupParts.assign(slots.size(), {});
+			}
+			for (std::uint32_t p = 0; p < a_raw.parts.size(); ++p) {
+				auto&       part = a_raw.parts[p];
+				const auto& blk = L.blocks[L.partBlock[p]];
+				for (std::uint32_t t = 0; t < part.triangles * 3u; ++t) {
+					auto& gp = a_out.groupParts[a_out.wgroup[blk.offset + part.idx[t]]];
+					if (gp.empty() || gp.back() != p) {
+						if (std::find(gp.begin(), gp.end(), static_cast<std::uint16_t>(p)) == gp.end()) {
+							gp.push_back(static_cast<std::uint16_t>(p));
+						}
+					}
+				}
+			}
+			// --- how the GPU reads the bone indices: checked against the skin data's own weights
+			// (strongest bone of each vertex), so weights are only ever written in the format in use
+			auto topBone = [&](std::uint32_t a_mi, int a_fmt) -> std::int64_t {
+				const auto& sb = a_out.origSkin[a_mi];
+				std::uint16_t hw[4];
+				std::memcpy(hw, sb.data(), sizeof(hw));
+				const auto& gp = a_out.groupParts[a_out.wgroup[a_mi]];
+				float        best = 0.0f;
+				std::int64_t bone = -1;
+				for (int k = 0; k < 4; ++k) {
+					const float w = HalfToFloat(hw[k]);
+					if (!(w > best && w <= 1.001f)) {
+						continue;
+					}
+					const auto idx = sb[8 + k];
+					std::int64_t b = -1;
+					if (a_fmt == 2) {
+						b = idx;
+					} else if (!gp.empty() && idx < a_out.partBones[gp[0]].size()) {
+						b = a_out.partBones[gp[0]][idx];
+					}
+					if (b >= 0 && b < static_cast<std::int64_t>(nb)) {
+						best = w;
+						bone = b;
+					}
+				}
+				return bone;
+			};
+			if (skinDataWeights > 0) {
+				std::uint32_t sampled = 0, localOk = 0, globalOk = 0;
+				for (auto& blk : L.blocks) {
+					const auto& part = a_raw.parts[blk.partition];
+					const std::uint32_t step = std::max<std::uint32_t>(1, L.total / 4000);
+					for (std::uint32_t l = 0; l < blk.count; l += step) {
+						const auto   mi = blk.offset + l;
+						std::int64_t g = blk.localIndices ? (l < part.vmap.size() ? part.vmap[l] : -1) : l;
+						if (g < 0 || g >= static_cast<std::int64_t>(L.globalCount) || gw[static_cast<std::size_t>(g)].empty() || a_out.groupParts[a_out.wgroup[mi]].empty()) {
+							continue;
+						}
+						const auto& gv = gw[static_cast<std::size_t>(g)];
+						const auto top = std::max_element(gv.begin(), gv.end(), [](auto& x, auto& y) { return x.second < y.second; })->first;
+						++sampled;
+						localOk += topBone(mi, 1) == top ? 1 : 0;
+						globalOk += topBone(mi, 2) == top ? 1 : 0;
+					}
+				}
+				const auto bestOk = std::max(localOk, globalOk);
+				if (sampled >= 8 && bestOk * 10 >= sampled * 8) {
+					a_out.vfmt = localOk >= globalOk ? 1 : 2;
+				}
+			} else if (found && used != WeightSource::kSkinData) {
+				a_out.vfmt = used == WeightSource::kVertexLocal ? 1 : 2;
+			}
 		}
 		a_out.world = std::move(bind);
 		if (a_role == Role::kInflate) {

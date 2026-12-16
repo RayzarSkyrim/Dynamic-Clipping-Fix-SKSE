@@ -50,6 +50,8 @@ namespace DCF
 		a_m.culled = it->second.culled;
 		a_m.disp = it->second.disp;
 		a_m.changed = it->second.changed;
+		a_m.weightPatch = it->second.weights;
+		a_m.weightChanged = it->second.weightChanged;
 		return true;
 	}
 
@@ -59,7 +61,7 @@ namespace DCF
 		if (g_cache.size() > 256) {
 			g_cache.clear();
 		}
-		g_cache[a_key] = { a_m.culled, a_m.disp, a_m.changed };
+		g_cache[a_key] = { a_m.culled, a_m.disp, a_m.changed, a_m.weightPatch, a_m.weightChanged };
 	}
 
 	bool Upload(RE::ID3D11Buffer* a_buffer, const void* a_data, std::uint32_t a_size)
@@ -227,44 +229,55 @@ namespace DCF
 				}
 			}
 		} else {
-			// local push = inverse(blended skin transform) * world push, capped as a safety net
-			const float cap = std::max(a_maxPush * 2.0f, 0.01f);
-			a_m.localPush.assign(L.total, Vec{});
-			for (auto& blk : L.blocks) {
-				for (std::uint32_t l = 0; l < blk.count; ++l) {
-					const auto  mi = blk.offset + l;
-					const Vec&  d = a_m.disp[mi];
-					if (d.Dot(d) <= 1e-8f) {
-						continue;
-					}
-					Mat3 inv;
-					if (!a_m.rot[mi].Inverse(inv)) {
-						continue;
-					}
-					Vec         ld = inv.Mul(d);
-					const float len = ld.Len();
-					if (!std::isfinite(len)) {
-						continue;
-					}
-					a_m.localPush[mi] = len > cap ? ld * (cap / len) : ld;
-				}
-			}
 			std::vector<const Block*> uploads;
-			if (!UnifySharedCopies(copy, L, &a_m.localPush, uploads, a_why)) {
+			if (a_m.role == Role::kInflate) {
+				// local push = inverse(blended skin transform) * world push, capped as a safety net
+				const float cap = std::max(a_maxPush * 2.0f, 0.01f);
+				a_m.localPush.assign(L.total, Vec{});
+				for (auto& blk : L.blocks) {
+					for (std::uint32_t l = 0; l < blk.count; ++l) {
+						const auto  mi = blk.offset + l;
+						const Vec&  d = a_m.disp[mi];
+						if (d.Dot(d) <= 1e-8f) {
+							continue;
+						}
+						Mat3 inv;
+						if (!a_m.rot[mi].Inverse(inv)) {
+							continue;
+						}
+						Vec         ld = inv.Mul(d);
+						const float len = ld.Len();
+						if (!std::isfinite(len)) {
+							continue;
+						}
+						a_m.localPush[mi] = len > cap ? ld * (cap / len) : ld;
+					}
+				}
+				if (!UnifySharedCopies(copy, L, &a_m.localPush, uploads, a_why)) {
+					return false;
+				}
+				for (auto& blk : L.blocks) {
+					for (std::uint32_t l = 0; l < blk.count; ++l) {
+						const Vec& ld = a_m.localPush[blk.offset + l];
+						if (ld.Dot(ld) <= 0.0f) {
+							continue;
+						}
+						const Vec before = ReadPos(L, blk, l);
+						WritePos(L, blk, l, before + ld);
+						if (a_m.samples.size() < 128) {
+							a_m.samples.push_back({ static_cast<std::uint32_t>(&blk - L.blocks.data()), l, before, ReadPos(L, blk, l) });
+						}
+					}
+				}
+			} else if (!UnifySharedCopies(copy, L, nullptr, uploads, a_why)) {
 				return false;
 			}
-			for (auto& blk : L.blocks) {
-				for (std::uint32_t l = 0; l < blk.count; ++l) {
-					const Vec& ld = a_m.localPush[blk.offset + l];
-					if (ld.Dot(ld) <= 0.0f) {
-						continue;
-					}
-					const Vec before = ReadPos(L, blk, l);
-					WritePos(L, blk, l, before + ld);
-					if (a_m.samples.size() < 128) {
-						a_m.samples.push_back({ static_cast<std::uint32_t>(&blk - L.blocks.data()), l, before, ReadPos(L, blk, l) });
-					}
+			if (a_m.weightPatch && !a_m.weightPatch->Empty()) {
+				if (!L.hasSkin || a_m.weightPatch->verts.back() >= L.total) {
+					a_why = "bone weights could not be written";
+					return false;
 				}
+				ApplyPatchBytes(L, *a_m.weightPatch, true);
 			}
 			for (auto* blk : uploads) {
 				if (!Upload(blk->vertexBuffer, blk->raw, blk->count * L.stride)) {

@@ -68,6 +68,15 @@ namespace DCF
 					}
 				}
 			}
+			// version 7: bone weight matching per piece and per shape
+			a_intfc->WriteRecordData(static_cast<std::uint8_t>(o.weights ? (*o.weights ? 1 : 0) : 0xFF));
+			a_intfc->WriteRecordData(static_cast<std::uint32_t>(o.shapeWeights.size()));
+			for (auto& [name, on] : o.shapeWeights) {
+				const auto len = static_cast<std::uint16_t>(std::min<std::size_t>(name.size(), 0xFFFF));
+				a_intfc->WriteRecordData(len);
+				a_intfc->WriteRecordData(name.data(), len);
+				a_intfc->WriteRecordData(static_cast<std::uint8_t>(on ? 1 : 0));
+			}
 		}
 	}
 
@@ -181,6 +190,26 @@ namespace DCF
 						}
 						list.push_back(std::move(km));
 					}
+				}
+			}
+			if (a_version >= 7) {
+				std::uint8_t  wt = 0xFF;
+				std::uint32_t cnt = 0;
+				a_intfc->ReadRecordData(wt);
+				if (wt != 0xFF) {
+					o.weights = wt != 0;
+				}
+				a_intfc->ReadRecordData(cnt);
+				for (std::uint32_t k = 0; k < cnt; ++k) {
+					std::uint16_t len = 0;
+					a_intfc->ReadRecordData(len);
+					std::string name(len, '\0');
+					if (len) {
+						a_intfc->ReadRecordData(name.data(), len);
+					}
+					std::uint8_t on = 0;
+					a_intfc->ReadRecordData(on);
+					o.shapeWeights[name] = on != 0;
 				}
 			}
 			if (a_intfc->ResolveFormID(form, fixed)) {

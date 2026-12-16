@@ -4,7 +4,7 @@
 namespace DCF
 {
 
-	inline constexpr auto kVersionText = "1.0.1 (release)";
+	inline constexpr auto kVersionText = "1.0.2 (release)";
 	inline constexpr std::uint32_t kCosaveID = 'DCFX';
 	inline constexpr std::uint32_t kRecordSelected = 'SELA';
 	inline constexpr std::uint32_t kRecordVersion = 1;
@@ -35,6 +35,7 @@ namespace DCF
 		bool  morphRefresh = true;    // recompute after body morph changes (OBody, RaceMenu sliders, other morph mods)
 		float morphDelay = 1.0f;      // seconds after the last morph update
 		float postLoadDelay = 5.0f;   // seconds after a save is loaded before the one-time full refresh (0 = off)
+		float periodicCheck = 3.0f;   // seconds between checks for shapes rewritten without notice (0 = off)
 		int   hotkey = 0x42;          // F8 (DirectInput scan code)
 		std::string bodyNames = "3BA,BaseShape,CBBE,UBE,BHUNP,Body";
 		std::string ignoreNames = "cape,cloak,hair,virtual,collar";
@@ -45,6 +46,12 @@ namespace DCF
 		int   pushStyle = 0;             // 0 = follow the body closely, 1 = even (smooth, shape kept)
 		std::string highlightColor = "00E5FF";  // glow colour (RRGGBB) for the Equipped armor page
 		std::string highlightSource;            // effect shader to copy: EditorID or Plugin.esp|LocalID; empty = try a few vanilla ones
+		// bone weight matching (animation clipping): off unless switched on here or per piece / shape
+		bool  weightMatch = false;
+		float weightDistance = 1.5f;   // full match for piece vertices this close to the body
+		float weightFade = 1.5f;       // ... fading out over this much further
+		float weightMaxLost = 0.3f;    // left alone where more of the body's weight is on bones the piece lacks (or physics bones)
+		std::string dynamicBones = "hdtSSEPhysics_AutoRename";  // physics bones: never matched, the piece's weights on them kept
 	};
 
 	extern Settings              g_cfg;

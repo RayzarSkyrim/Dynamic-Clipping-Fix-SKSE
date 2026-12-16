@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(NAME "DynamicClippingFix" CACHE STRING "")
-set(VERSION 1.0.1 CACHE STRING "")
+set(VERSION 1.0.2 CACHE STRING "")
 
 project(
 	${NAME}

@@ -63,6 +63,20 @@ namespace DCF
 		Vec           after;
 	};
 
+	// Skinning bytes of one vertex as the GPU reads them: four half-float weights, then four
+	// bone indices (into the partition's bone list or the skin's, see Mesh::vfmt).
+	using SkinBytes = std::array<std::uint8_t, 12>;
+
+	// Bone weights this plugin wrote into a shape: the vertices changed, their new bytes and
+	// the bytes they had before (to check, put back or undo the change).
+	struct WeightPatch
+	{
+		std::vector<std::uint32_t> verts;  // mesh vertex numbers, ascending
+		std::vector<SkinBytes>     ours;
+		std::vector<SkinBytes>     orig;
+		bool Empty() const { return verts.empty(); }
+	};
+
 	struct Mesh
 	{
 		RE::NiPointer<RE::BSGeometry>      geom;
@@ -90,6 +104,17 @@ namespace DCF
 		std::uint32_t             vertexCount = 0;
 		std::vector<Vec>          posed;  // world positions in the current pose (only when asked for)
 		std::vector<std::array<std::pair<std::uint16_t, float>, 4>> wts;  // skin bone + weight (only when asked for)
+		std::vector<const void*>  boneNode;  // skeleton node of each skin bone (identity across shapes)
+		std::vector<const char*>  boneName;  // pooled name of each skin bone
+		// bone weight matching (only when asked for)
+		bool                      matchWeights = false;  // compute new weights for this shape
+		std::uint8_t              vfmt = 0;  // vertex bone indices: 0 unknown (not changed), 1 partition bone lists, 2 skin bone list
+		std::vector<SkinBytes>    origSkin;  // per vertex, as read
+		std::vector<std::uint32_t> wgroup;   // vertex -> slot in a GPU buffer (copies sharing it get the same weights)
+		std::vector<std::vector<std::uint16_t>> groupParts;  // slot -> partitions drawing it
+		std::vector<std::vector<std::uint16_t>> partBones;   // partition -> its bone list
+		std::shared_ptr<WeightPatch> weightPatch;  // result
+		std::uint32_t             weightChanged = 0;
 	};
 
 	// Largest bounding-box side of a set of points; negative when any point is not finite.
@@ -123,6 +148,7 @@ namespace DCF
 		RE::NiTransform t;  // bone world * skin-to-bone
 		bool            ok = false;
 		const char*     name = nullptr;
+		const void*     node = nullptr;  // the skeleton node itself
 	};
 
 	struct RawShape
@@ -144,12 +170,17 @@ namespace DCF
 		std::vector<Vec>                   minus;  // push already in the shape, taken off when decoding
 		std::uint32_t                      vertexCount = 0;  // the shape's own vertex count
 		bool                               wantPosed = false;  // keep posed (world) positions (mask painting)
-		bool                               wantWeights = false;  // keep each vertex's main bone weights (mask painter posing)
+		bool                               wantWeights = false;  // keep each vertex's main bone weights (mask painter posing, weight matching)
+		bool                               matchWeights = false;  // new bone weights are computed for this shape
 	};
 
 	// Main thread only: copies what Decode needs. No conversions here.
+	// a_skinOrig: bone weights this plugin wrote into a_base, put back to the original in the copy.
 	bool Capture(RE::BSGeometry* a_geom, RE::NiSkinPartition* a_base, Role a_role, RawShape& a_out, std::string& a_why,
-		const std::vector<Vec>* a_minus = nullptr);
+		const std::vector<Vec>* a_minus = nullptr, const WeightPatch* a_skinOrig = nullptr);
+
+	// Writes a patch's new (a_ours) or original bytes into the vertex blocks of a layout. No upload.
+	void ApplyPatchBytes(const Layout& a_l, const WeightPatch& a_p, bool a_ours);
 
 	// Any thread: every way the data could be laid out is tried; only a result with a believable
 	// size is used.

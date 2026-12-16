@@ -64,6 +64,8 @@ namespace DCF
 		std::map<std::string, Mode> shapes;
 		std::optional<bool>         enabled;  // fix on/off for the whole piece; none: inherit (on)
 		std::map<std::string, bool> shapeEnabled;
+		std::optional<bool>         weights;  // bone weight matching for the whole piece; none: the main setting
+		std::map<std::string, bool> shapeWeights;  // per shape; none: the piece's setting
 		// painted "keep visible" masks, per body shape name ("BaseShape", "3BA", ...): body vertex
 		// numbers never hidden while this piece is worn
 		std::map<std::string, std::vector<KeepMask>> keep;  // one mask per body build under each name
@@ -87,7 +89,7 @@ namespace DCF
 	extern std::map<RE::FormID, ArmorOverride>       g_overrides;
 	extern std::map<std::string, ArmorOverride>      g_shared;
 	inline constexpr std::uint32_t                   kRecordOverrides = 'OVRD';
-	inline constexpr std::uint32_t                   kOverridesVersion = 6;
+	inline constexpr std::uint32_t                   kOverridesVersion = 7;
 	extern std::atomic<bool>                         g_editShared;
 
 	std::string FormKey(const RE::TESForm* a_form);
@@ -113,6 +115,27 @@ namespace DCF
 	ResolvedOn SharedShapeOnLocked(const RE::TESForm* a_item, const std::string& a_shape);
 
 	ResolvedOn SharedArmorOnLocked(const RE::TESForm* a_item);
+
+	// Bone weight matching: shape setting, else the piece's, else the main setting. Each level
+	// takes this save's entry first, then the shared file's.
+	struct ResolvedWeights
+	{
+		bool   on = false;
+		Source source = Source::kDefault;  // where the deciding entry is (kDefault: the main setting)
+		int    level = 0;                  // 0 main setting, 1 piece, 2 shape
+	};
+
+	struct OwnWeights
+	{
+		std::optional<bool> on;  // none: no entry at this level
+		Source              source = Source::kDefault;
+	};
+
+	OwnWeights PieceWeights(const RE::TESForm* a_item);
+
+	OwnWeights ShapeWeights(const RE::TESForm* a_item, const std::string& a_shape);
+
+	ResolvedWeights ResolveWeights(const RE::TESForm* a_item, const std::string& a_shape, bool a_global);
 
 	ResolvedOn ResolveShapeOn(const RE::TESForm* a_item, const std::string& a_shape);
 
@@ -165,6 +188,11 @@ namespace DCF
 	void SetShapeOn(const RE::TESForm* a_item, const std::string& a_shape, bool a_on);
 
 	void SetArmorOn(const RE::TESForm* a_item, bool a_on);
+
+	// Bone weight matching for a piece / shape: on, off, or none (follow the next level up).
+	void SetArmorWeights(const RE::TESForm* a_item, std::optional<bool> a_on);
+
+	void SetShapeWeights(const RE::TESForm* a_item, const std::string& a_shape, std::optional<bool> a_on);
 
 	void SetKeep(const RE::TESForm* a_item, const std::string& a_body, const BodyId& a_id, std::vector<std::uint32_t> a_keep);
 

@@ -15,6 +15,7 @@ namespace DCF
 		std::vector<Vec>              push;  // per vertex, as in Modified::localPush
 		std::vector<PushSample>       samples;
 		bool                          fullPrec = false;
+		std::shared_ptr<const WeightPatch> weights;  // bone weights written into the shape, if any
 	};
 
 	extern std::mutex                                                              g_pubLock;
@@ -25,7 +26,8 @@ namespace DCF
 	extern std::atomic<int>  g_cbAdded;
 	extern std::atomic<bool> g_cbWorks;
 
-	void Publish(RE::BSGeometry* a_geom, const std::vector<Vec>& a_push, const std::vector<PushSample>& a_samples, bool a_fullPrec);
+	void Publish(RE::BSGeometry* a_geom, const std::vector<Vec>& a_push, const std::vector<PushSample>& a_samples, bool a_fullPrec,
+		std::shared_ptr<const WeightPatch> a_weights = nullptr);
 
 	void Unpublish(RE::BSGeometry* a_geom);
 

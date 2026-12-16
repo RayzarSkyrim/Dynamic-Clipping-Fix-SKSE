@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.0.1 (release)
+// Dynamic Clipping Fix 1.0.2 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 1, 0 },
+	.Version = REL::Version{ 1, 0, 2, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -122,6 +122,7 @@ namespace DCF
 		g_cfg.morphRefresh = i("UpdateOnMorphChange", d.morphRefresh) != 0;
 		g_cfg.morphDelay = std::clamp(f("MorphUpdateDelay", d.morphDelay), 0.2f, 10.0f);
 		g_cfg.postLoadDelay = std::clamp(f("PostLoadRefreshDelay", d.postLoadDelay), 0.0f, 30.0f);
+		g_cfg.periodicCheck = std::clamp(f("PeriodicCheckInterval", d.periodicCheck), 0.0f, 30.0f);
 		g_cfg.hotkey = std::clamp(i("Hotkey", d.hotkey), 0, 255);
 		g_cfg.bodyNames = IniGet("BodyShapeNames", d.bodyNames);
 		g_cfg.ignoreNames = IniGet("IgnoreShapeNames", d.ignoreNames);
@@ -132,6 +133,11 @@ namespace DCF
 		g_cfg.pushStyle = std::clamp(i("PushStyle", d.pushStyle), 0, 1);
 		g_cfg.highlightColor = IniGet("HighlightColor", d.highlightColor);
 		g_cfg.highlightSource = IniGet("HighlightShaderSource", d.highlightSource);
+		g_cfg.weightMatch = i("BoneWeightMatching", d.weightMatch) != 0;
+		g_cfg.weightDistance = std::clamp(f("BoneWeightDistance", d.weightDistance), 0.0f, 10.0f);
+		g_cfg.weightFade = std::clamp(f("BoneWeightFade", d.weightFade), 0.0f, 10.0f);
+		g_cfg.weightMaxLost = std::clamp(f("BoneWeightMaxLost", d.weightMaxLost), 0.0f, 1.0f);
+		g_cfg.dynamicBones = IniGet("PhysicsBoneNames", d.dynamicBones);
 	}
 
 	void SaveSettings()
@@ -163,6 +169,7 @@ namespace DCF
 		IniSet("UpdateOnMorphChange", s.morphRefresh ? "1" : "0");
 		IniSet("MorphUpdateDelay", std::format("{:.2f}", s.morphDelay));
 		IniSet("PostLoadRefreshDelay", std::format("{:.1f}", s.postLoadDelay));
+		IniSet("PeriodicCheckInterval", std::format("{:.1f}", s.periodicCheck));
 		IniSet("Hotkey", std::format("0x{:02X}", s.hotkey));
 		IniSet("BodyShapeNames", s.bodyNames);
 		WritePrivateProfileStringA("Settings", "InflateShapeNames", nullptr, g_iniPath.string().c_str());  // removed setting
@@ -174,6 +181,11 @@ namespace DCF
 		IniSet("PushStyle", std::to_string(s.pushStyle));
 		IniSet("HighlightColor", s.highlightColor);
 		IniSet("HighlightShaderSource", s.highlightSource);
+		IniSet("BoneWeightMatching", s.weightMatch ? "1" : "0");
+		IniSet("BoneWeightDistance", std::format("{:.2f}", s.weightDistance));
+		IniSet("BoneWeightFade", std::format("{:.2f}", s.weightFade));
+		IniSet("BoneWeightMaxLost", std::format("{:.2f}", s.weightMaxLost));
+		IniSet("PhysicsBoneNames", s.dynamicBones);
 	}
 
 	Settings CopySettings()
@@ -224,6 +236,7 @@ namespace DCF
 		char bodyBuf[512]{};
 		char ignoreBuf[512]{};
 		char slotBuf[128]{};
+		char physBuf[512]{};
 		bool buffersLoaded = false;
 
 		// Status lines come from the processing code in English; shown in the menu language.
@@ -289,6 +302,7 @@ namespace DCF
 				strncpy_s(bodyBuf, g_cfg.bodyNames.c_str(), _TRUNCATE);
 				strncpy_s(ignoreBuf, g_cfg.ignoreNames.c_str(), _TRUNCATE);
 				strncpy_s(slotBuf, g_cfg.excludeSlots.c_str(), _TRUNCATE);
+				strncpy_s(physBuf, g_cfg.dynamicBones.c_str(), _TRUNCATE);
 				buffersLoaded = true;
 			}
 			const Settings before = CopySettings();
@@ -319,6 +333,14 @@ namespace DCF
 			changed |= Checkbox(I18n::L("Redo shapes other mods rebuild (body morph updates)").c_str(), &s.watchRebuilds);
 			if (IsItemHovered()) {
 				SetTooltip("%s", I18n::T("Checked right after RaceMenu body morph updates (OBody and other morph mods),\nequipping, closing inventory-type menus and 3D updates.\nOnly rebuilt shapes are redone; unchanged results come from a cache."));
+			}
+			if (s.watchRebuilds) {
+				changed |= SliderFloat(I18n::L("Check for silent rewrites every (s)").c_str(), &s.periodicCheck, 0.0f, 10.0f, "%.1f");
+				if (IsItemHovered()) {
+					SetTooltip("%s", I18n::T("Every this many seconds, the shapes this mod changed are checked for vertex rewrites that came\n"
+							   "without any notice (e.g. RaceMenu versions without the shape callback updating body morphs in place).\n"
+							   "A lost push is put back at once. Only a few sampled vertices are read. 0 = off."));
+				}
 			}
 			changed |= Checkbox(I18n::L("Update after body morph changes").c_str(), &s.morphRefresh);
 			if (IsItemHovered()) {
@@ -382,6 +404,40 @@ namespace DCF
 			if (IsItemHovered()) {
 				SetTooltip("%s", I18n::T("Stops arm pieces being pushed away from the chest, boot tops from the belly, and so on."));
 			}
+			Spacing();
+
+			Text("%s", I18n::T("Bone weights (animation clipping)"));
+			changed |= Checkbox(I18n::L("Match armor bone weights to the body").c_str(), &s.weightMatch);
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Piece vertices close to the body take the body's bone weights there, so the piece moves with\n"
+						   "the body in animations instead of drifting into it. Applies to pieces that hide the body and to pieces\n"
+						   "pushed out. Only bones both use are matched; physics bones and the piece's own bones keep its weights.\n"
+						   "Can be switched on or off per piece and per shape on the Equipped armor page."));
+			}
+			if (!s.weightMatch) {
+				SameLine();
+				TextDisabled("%s", I18n::T("(pieces and shapes set to On on the Equipped armor page still use it)"));
+			}
+			changed |= SliderFloat(I18n::L("Full match within").c_str(), &s.weightDistance, 0.0f, 5.0f, "%.2f");
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Piece vertices this close to the body take the body's weights completely."));
+			}
+			changed |= SliderFloat(I18n::L("Fade out over").c_str(), &s.weightFade, 0.0f, 5.0f, "%.2f");
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Further out, the match fades to the piece's own weights over this distance."));
+			}
+			changed |= SliderFloat(I18n::L("Leave alone where the body uses other bones (share)").c_str(), &s.weightMaxLost, 0.0f, 1.0f, "%.2f");
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Vertices are left as they are where more than this share of the body's weight is on bones\n"
+						   "the piece does not have (or on physics bones): a partial copy would move differently from the body."));
+			}
+			InputText(I18n::L("Physics bones (never matched)").c_str(), physBuf, sizeof(physBuf));
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Bone names (comma separated, partial and case-insensitive) driven by physics.\n"
+						   "The piece's weights on them are kept, and vertices mostly on them are left alone."));
+			}
+			s.dynamicBones = physBuf;
+			changed |= s.dynamicBones != before.dynamicBones;
 			Spacing();
 
 			Text("%s", I18n::T("Hands and feet"));

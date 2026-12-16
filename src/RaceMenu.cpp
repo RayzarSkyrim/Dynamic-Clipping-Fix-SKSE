@@ -13,13 +13,15 @@ namespace DCF
 	std::atomic<int>  g_cbAdded{ 0 };       // pushes added, since the last summary
 	std::atomic<bool> g_cbWorks{ false };   // at least one push was added inside a rebuild
 
-	void Publish(RE::BSGeometry* a_geom, const std::vector<Vec>& a_push, const std::vector<PushSample>& a_samples, bool a_fullPrec)
+	void Publish(RE::BSGeometry* a_geom, const std::vector<Vec>& a_push, const std::vector<PushSample>& a_samples, bool a_fullPrec,
+		std::shared_ptr<const WeightPatch> a_weights)
 	{
 		auto d = std::make_shared<PublishedPush>();
 		d->geom.reset(a_geom);
 		d->push = a_push;
 		d->samples = a_samples;
 		d->fullPrec = a_fullPrec;
+		d->weights = std::move(a_weights);
 		std::scoped_lock l(g_pubLock);
 		g_published[a_geom] = std::move(d);
 	}
@@ -80,15 +82,23 @@ namespace DCF
 		try {
 			Layout      L;
 			std::string why;
-			if (!BuildLayout(a_part, L, why) || L.total != d->push.size() || L.blocks.empty() || L.blocks[0].localIndices) {
+			if (!BuildLayout(a_part, L, why) || L.blocks.empty() || L.blocks[0].localIndices) {
 				return;
 			}
-			L.fullPrec = d->fullPrec;
-			if (SamplesKept(L, d->samples)) {
-				return;  // already contains the push (e.g. rebuilt without a reset)
+			const bool hasPush = !d->push.empty();
+			const bool hasWeights = d->weights && !d->weights->Empty();
+			if ((hasPush && L.total != d->push.size()) || (hasWeights && d->weights->verts.back() >= L.total)) {
+				return;  // a different mesh now
 			}
+			L.fullPrec = d->fullPrec;
 			// RaceMenu copies partition 0 to the others afterwards; write the others too in case it
 			// does not (no GPU upload here: RaceMenu uploads the result itself)
+			if (hasWeights && L.hasSkin) {
+				ApplyPatchBytes(L, *d->weights, true);  // writing the same bytes again changes nothing
+			}
+			if (!hasPush || SamplesKept(L, d->samples)) {
+				return;  // no push, or it already contains it (e.g. rebuilt without a reset)
+			}
 			for (auto& blk : L.blocks) {
 				for (std::uint32_t l = 0; l < blk.count; ++l) {
 					const Vec& v = d->push[blk.offset + l];

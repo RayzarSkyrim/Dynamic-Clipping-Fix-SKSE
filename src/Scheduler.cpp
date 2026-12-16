@@ -105,8 +105,21 @@ namespace DCF
 
 	void SchedulerLoop()
 	{
-		int tick = 0;
+		int  tick = 0;
+		auto lastPeriodic = std::chrono::steady_clock::now();
 		while (g_running) {
+			if (tick % 5 == 0) {
+				// shapes rewritten in place without any notice (no event, no rebuild): checked every few seconds
+				const auto cfg = CopySettings();
+				const auto now = std::chrono::steady_clock::now();
+				if (cfg.watchRebuilds && cfg.periodicCheck > 0.0f &&
+					now - lastPeriodic >= std::chrono::milliseconds(static_cast<int>(cfg.periodicCheck * 1000.0f))) {
+					lastPeriodic = now;
+					for (auto id : TrackedActors()) {
+						SKSE::GetTaskInterface()->AddTask([id]() { Verify(id); });
+					}
+				}
+			}
 			if (Highlight::g_any) {
 				SKSE::GetTaskInterface()->AddTask([]() { Highlight::TickPaused(0.1f); });
 			}

@@ -39,11 +39,129 @@ namespace DCF
 		return nullptr;
 	}
 
+	PushPresence CheckPush(RE::NiSkinPartition* a_part, bool a_fullPrec, const std::vector<PushSample>& a_samples)
+	{
+		if (!a_part || a_samples.empty()) {
+			return PushPresence::kUnknown;
+		}
+		Layout      L;
+		std::string why;
+		if (!BuildLayout(a_part, L, why)) {
+			return PushPresence::kUnknown;
+		}
+		L.fullPrec = a_fullPrec;
+		int present = 0, total = 0;
+		for (auto& smp : a_samples) {
+			if (smp.block >= L.blocks.size() || smp.local >= L.blocks[smp.block].count) {
+				return PushPresence::kUnknown;
+			}
+			// "after" was read back from the buffer right after writing, so an untouched vertex
+			// matches it exactly (in either position encoding)
+			const Vec c = ReadPos(L, L.blocks[smp.block], smp.local);
+			++total;
+			if ((c - smp.after).Len() <= 1e-4f) {
+				++present;
+			}
+		}
+		return present * 2 > total ? PushPresence::kPresent : PushPresence::kMissing;
+	}
+
+	std::vector<PushSample> SampleAfterPush(RE::NiSkinPartition* a_part, bool a_fullPrec, const std::vector<Vec>& a_push)
+	{
+		std::vector<PushSample> out;
+		Layout                  L;
+		std::string             why;
+		if (!a_part || !BuildLayout(a_part, L, why) || L.total != a_push.size()) {
+			return out;
+		}
+		L.fullPrec = a_fullPrec;
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> pushed;  // (block, local)
+		for (std::uint32_t b = 0; b < L.blocks.size(); ++b) {
+			for (std::uint32_t l = 0; l < L.blocks[b].count; ++l) {
+				const Vec& d = a_push[L.blocks[b].offset + l];
+				if (d.Dot(d) > 1e-8f) {
+					pushed.push_back({ b, l });
+				}
+			}
+		}
+		// spread over the whole shape, so a rewrite of any part of it shows
+		const std::size_t want = std::min<std::size_t>(pushed.size(), 128);
+		for (std::size_t k = 0; k < want; ++k) {
+			const auto [b, l] = pushed[k * pushed.size() / want];
+			const Vec now = ReadPos(L, L.blocks[b], l);
+			out.push_back({ b, l, now - a_push[L.blocks[b].offset + l], now });
+		}
+		return out;
+	}
+
+	bool RestorePushIfLost(Modified& a_mod)
+	{
+		if (a_mod.role != Role::kInflate || a_mod.localPush.empty() || !a_mod.ours || !a_mod.skin ||
+			a_mod.skin->skinPartition.get() != a_mod.ours.get()) {
+			return false;
+		}
+		if (CheckPush(a_mod.ours.get(), a_mod.fullPrec, a_mod.samples) != PushPresence::kMissing) {
+			return false;
+		}
+		std::string why;
+		if (!PushInPlace(a_mod.ours.get(), a_mod.fullPrec, a_mod.localPush, 1.0f, why)) {
+			logger::info("  '{}': could not put the push back ({})", a_mod.geom->name.c_str(), why);
+			return false;
+		}
+		a_mod.samples = SampleAfterPush(a_mod.ours.get(), a_mod.fullPrec, a_mod.localPush);
+		PublishMod(a_mod);
+		return true;
+	}
+
+	bool RestoreWeightsIfLost(Modified& a_mod)
+	{
+		if (!a_mod.weights || a_mod.weights->Empty() || !a_mod.ours || !a_mod.skin || a_mod.skin->skinPartition.get() != a_mod.ours.get()) {
+			return false;
+		}
+		if (WeightsMissing(a_mod.ours.get(), *a_mod.weights) <= 0) {
+			return false;
+		}
+		std::string why;
+		if (!WriteWeights(a_mod.ours.get(), *a_mod.weights, true, why)) {
+			logger::info("  '{}': could not put the bone weights back ({})", a_mod.geom->name.c_str(), why);
+			return false;
+		}
+		return true;
+	}
+
+	void PublishMod(const Modified& a_mod)
+	{
+		const bool push = a_mod.role == Role::kInflate && !a_mod.localPush.empty();
+		const bool weights = a_mod.weights && !a_mod.weights->Empty();
+		if (!push && !weights) {
+			Unpublish(a_mod.geom.get());
+			return;
+		}
+		static const std::vector<Vec>        noPush;
+		static const std::vector<PushSample> noSamples;
+		Publish(a_mod.geom.get(), push ? a_mod.localPush : noPush, push ? a_mod.samples : noSamples, a_mod.fullPrec, a_mod.weights);
+	}
+
 	void RevertMod(Modified& a_mod)
 	{
 		Unpublish(a_mod.geom.get());
 		if (!a_mod.skin || a_mod.skin->skinPartition.get() != a_mod.ours.get()) {
 			return;
+		}
+		if (a_mod.weights && !a_mod.weights->Empty() && (a_mod.inPlace || a_mod.adopted)) {
+			// another mod's partition carries our bone weights: put its own back
+			std::string why;
+			if (!WriteWeights(a_mod.ours.get(), *a_mod.weights, false, why)) {
+				logger::warn("  '{}': could not put the original bone weights back: {}", a_mod.geom->name.c_str(), why);
+			}
+			a_mod.weights.reset();
+			if (a_mod.role == Role::kCover) {
+				Bury(a_mod.original);
+				a_mod.original = a_mod.ours;  // the other mod's own result again
+				a_mod.ours.reset();
+				a_mod.adopted = false;
+				return;
+			}
 		}
 		if (a_mod.inPlace || (a_mod.adopted && a_mod.role == Role::kInflate && !a_mod.localPush.empty())) {
 			// take the push back out; the partition then is the other mod's own result again
@@ -401,6 +519,7 @@ namespace DCF
 				} else {
 					e.role = eff == Mode::kHide ? Role::kCover : Role::kInflate;
 				}
+				e.weights = ResolveWeights(obj.item, e.key, a_cfg.weightMatch).on;
 				entries.push_back(std::move(e));
 			}
 		}
@@ -412,7 +531,7 @@ namespace DCF
 				e.role = Role::kReference;
 			}
 			if (e.used) {
-				out.push_back({ e.geom, e.role, e.torso, e.item });
+				out.push_back({ e.geom, e.role, e.torso, e.item, e.weights && (e.role == Role::kInflate || e.role == Role::kCover) });
 			}
 		}
 		if (a_list) {
@@ -481,12 +600,15 @@ namespace DCF
 		if (!UnifySharedCopies(part, L, &fresh, uploads, a_why)) {
 			return false;
 		}
+		// another mod may have rewritten the shape in place meanwhile (morph update without a
+		// rebuild): the old push is then gone already and must not be taken off a second time
+		const bool oldPresent = CheckPush(part, a_mod.fullPrec, a_mod.samples) != PushPresence::kMissing;
 		std::vector<PushSample> samples;
 		RenderLock              lock;
 		for (auto& blk : L.blocks) {
 			for (std::uint32_t l = 0; l < blk.count; ++l) {
 				const auto mi = blk.offset + l;
-				const Vec& o = a_mod.localPush[mi];
+				const Vec  o = oldPresent ? a_mod.localPush[mi] : Vec{};
 				const Vec& n = fresh[mi];
 				if (o.Dot(o) == 0.0f && n.Dot(n) == 0.0f) {
 					continue;
@@ -498,6 +620,17 @@ namespace DCF
 				}
 			}
 		}
+		// bone weights: the old ones are taken back out, the recomputed ones written
+		const bool hadW = a_mod.weights && !a_mod.weights->Empty();
+		const bool newW = a_m.weightPatch && !a_m.weightPatch->Empty();
+		if (L.hasSkin) {
+			if (hadW && a_mod.weights->verts.back() < L.total) {
+				ApplyPatchBytes(L, *a_mod.weights, false);
+			}
+			if (newW && a_m.weightPatch->verts.back() < L.total) {
+				ApplyPatchBytes(L, *a_m.weightPatch, true);
+			}
+		}
 		for (auto* blk : uploads) {
 			if (!Upload(blk->vertexBuffer, blk->raw, blk->count * L.stride)) {
 				a_why = "vertex buffer update failed";
@@ -506,6 +639,7 @@ namespace DCF
 		}
 		a_mod.localPush = std::move(fresh);
 		a_mod.samples = std::move(samples);
+		a_mod.weights = newW && L.hasSkin ? a_m.weightPatch : nullptr;
 		return true;
 	}
 
@@ -594,7 +728,9 @@ namespace DCF
 				BuryMod(m);
 				continue;
 			}
-			const bool wanted = Modifies(it->role) && (it->role != Role::kCullBody || cfg.cullEnabled) && (it->role != Role::kInflate || cfg.inflateEnabled);
+			const bool weightsOnly = it->role == Role::kCover && it->weights;  // hide-body piece with matched bone weights
+			const bool wanted = (Modifies(it->role) && (it->role != Role::kCullBody || cfg.cullEnabled) && (it->role != Role::kInflate || cfg.inflateEnabled)) ||
+			                    weightsOnly;
 			if (!wanted || a_force) {
 				RevertMod(m);  // forced rebuilds start from the original again
 				Bury(m.ours);
@@ -673,7 +809,13 @@ namespace DCF
 			const std::vector<Vec>* minus = nullptr;     // push already in the shape, taken off when reading
 			const Modified*         restoreIdx = nullptr;  // culled shape read with its hidden triangles put back
 			bool                    refreshThis = false;
+			bool                    matchThis = false;  // compute new bone weights for it
 			Role                    role = c.role;
+			if (c.role == Role::kCover && c.weights) {
+				// a hide-body piece: only its bone weights change. Done once; a rebuild by another mod
+				// gets them back from Verify.
+				matchThis = !mod || current == mod->original.get();
+			}
 			if (Modifies(c.role)) {
 				if (mod) {
 					if (current == mod->ours.get()) {
@@ -681,6 +823,7 @@ namespace DCF
 						if ((a_refresh || coversChanged) && mod->role == c.role && CanRefresh(*mod)) {
 							refreshThis = true;
 							if (c.role == Role::kInflate) {
+								RestorePushIfLost(*mod);  // read below with the push taken off
 								minus = &mod->localPush;
 							} else {
 								restoreIdx = mod;
@@ -706,16 +849,23 @@ namespace DCF
 			} else if (mod && current == mod->ours.get()) {
 				if (mod->role == Role::kCullBody && CanRefresh(*mod)) {
 					restoreIdx = mod;  // the current shape, hidden triangles put back while reading
-				} else {
+				} else if (mod->role != Role::kCover) {
 					base = mod->original.get();  // use the unchanged shape as reference/cover
 				}
+				// a hide-body piece with matched weights keeps its positions: read as attached (its own
+				// weights are put back in the copy below)
 			}
+			if (role == Role::kInflate && c.weights) {
+				matchThis = true;
+			}
+			// bone weights this plugin wrote into the shape being read: read with the shape's own
+			const WeightPatch* skinOrig = mod && mod->weights && base == mod->ours.get() ? mod->weights.get() : nullptr;
 			RawShape    raw;
 			std::string why;
 			bool        ok = false;
 			{
 				IndexRestore restore(restoreIdx);
-				ok = Capture(c.geom, base, role, raw, why, minus);
+				ok = Capture(c.geom, base, role, raw, why, minus, skinOrig);
 			}
 			if (!ok) {
 				logger::info("  skipped '{}': {}", c.geom->name.c_str(), why);
@@ -723,11 +873,19 @@ namespace DCF
 			}
 			raw.refresh = refreshThis;
 			raw.torsoCover = c.torso && role == Role::kCover;
-			if (Modifies(role)) {
+			raw.matchWeights = matchThis;
+			if (Modifies(role) || matchThis) {
 				++toChange;
 				refreshing += refreshThis ? 1 : 0;
 			}
 			job->raws.push_back(std::move(raw));
+		}
+		if (std::any_of(job->raws.begin(), job->raws.end(), [](auto& r) { return r.matchWeights; })) {
+			for (auto& r : job->raws) {
+				if (r.role == Role::kReference || r.role == Role::kCullBody) {
+					r.wantWeights = true;  // the body's weights are what pieces are matched to
+				}
+			}
 		}
 
 		if (morphHash) {
@@ -811,11 +969,14 @@ namespace DCF
 			std::uint32_t        fromCache = 0;
 			for (std::uint32_t i = 0; i < job->meshes.size(); ++i) {
 				auto& m = job->meshes[i];
-				if (!Modifies(m.role)) {
+				if (!Modifies(m.role) && !(m.role == Role::kCover && m.matchWeights)) {
 					continue;
 				}
 				const auto ts = std::chrono::steady_clock::now();
-				const auto key = HashMix(HashMesh(m) ^ static_cast<std::uint64_t>(m.role), m.role == Role::kCullBody ? coverHash : refHash);
+				auto       key = HashMix(HashMesh(m) ^ static_cast<std::uint64_t>(m.role), m.role == Role::kCullBody ? coverHash : refHash);
+				if (m.matchWeights) {
+					key = HashMix(key, WeightSettingsHash(job->cfg));
+				}
 				if (CacheGet(key, m)) {
 					++fromCache;
 					m.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts).count();
@@ -825,13 +986,16 @@ namespace DCF
 					if (m.role == Role::kCullBody) {
 						ComputeCull(job->meshes, i, covers, job->cfg, &job->keep, job->keepCount);
 					} else {
-						if (refData.empty()) {
-							refData.resize(job->meshes.size());
-							for (auto r : refs) {
-								refData[r] = BuildRefData(job->meshes[r]);
+						if (m.role == Role::kInflate) {
+							if (refData.empty()) {
+								refData.resize(job->meshes.size());
+								for (auto r : refs) {
+									refData[r] = BuildRefData(job->meshes[r]);
+								}
 							}
+							ComputeInflate(job->meshes, i, refs, job->cfg, refData);
 						}
-						ComputeInflate(job->meshes, i, refs, job->cfg, refData);
+						ComputeWeights(job->meshes, i, refs, job->cfg);
 					}
 					CachePut(key, m);
 				} catch (const std::exception& e) {
@@ -873,7 +1037,7 @@ namespace DCF
 						continue;
 					}
 					if (m.role == Role::kInflate) {
-						Publish(m.geom.get(), mod->localPush, mod->samples, mod->fullPrec);
+						PublishMod(*mod);
 					} else {
 						mod->coverSig = a_job->coverSig;
 					}
@@ -882,7 +1046,8 @@ namespace DCF
 					(m.role == Role::kCullBody ? culled : inflated) += m.changed;
 					continue;
 				}
-				if (!Modifies(m.role) || m.changed == 0) {
+				const bool weightsOnly = m.role == Role::kCover;  // hide-body piece: only bone weights change
+				if ((!Modifies(m.role) && !weightsOnly) || (m.changed == 0 && m.weightChanged == 0)) {
 					continue;
 				}
 				std::string why;
@@ -910,12 +1075,16 @@ namespace DCF
 				mod->samples = m.samples;
 				mod->localPush = std::move(m.localPush);
 				mod->inPlace = false;
-				if (m.role == Role::kInflate && !mod->localPush.empty()) {
-					Publish(m.geom.get(), mod->localPush, mod->samples, mod->fullPrec);
-				}
+				mod->weights = m.weightPatch;
+				PublishMod(*mod);
 				++shapes;
 				(m.role == Role::kCullBody ? culled : inflated) += m.changed;
-				logger::info("  '{}': {} {} ({:.0f} ms)", m.name, m.changed, m.role == Role::kCullBody ? "triangles hidden" : "vertices pushed out", m.ms);
+				const auto weightText = m.weightChanged ? std::format(", bone weights matched on {} vertices", m.weightChanged) : std::string();
+				if (weightsOnly) {
+					logger::info("  '{}': bone weights matched on {} vertices ({:.0f} ms)", m.name, m.weightChanged, m.ms);
+				} else {
+					logger::info("  '{}': {} {}{} ({:.0f} ms)", m.name, m.changed, m.role == Role::kCullBody ? "triangles hidden" : "vertices pushed out", weightText, m.ms);
+				}
 			}
 			auto text = std::format("{} body triangles hidden, {} vertices pushed out ({} shapes{})", culled, inflated, shapes,
 				failed ? std::format(", {} failed - see log", failed) : "");
@@ -1002,12 +1171,19 @@ namespace DCF
 		bool          redo = false;
 		std::uint32_t inPlaceCount = 0;
 		std::uint32_t keptCount = 0;
+		std::uint32_t rewrittenCount = 0;
 		if (TakeMorphReset(a_id)) {
 			st.redos = 0;
 		}
 		for (auto m = st.mods.begin(); m != st.mods.end();) {
 			auto* cur = m->skin->skinPartition.get();
 			if (cur == m->ours.get()) {
+				// same shape object, but its vertices may have been rewritten in place without our push
+				const bool pushBack = RestorePushIfLost(*m);
+				const bool weightsBack = RestoreWeightsIfLost(*m);
+				if (pushBack || weightsBack) {
+					++rewrittenCount;
+				}
 				++m;
 				continue;
 			}
@@ -1019,6 +1195,12 @@ namespace DCF
 				}
 				m->ours.reset(cur);
 				m->adopted = true;
+				if (m->role == Role::kInflate && !m->localPush.empty()) {
+					// samples of the adopted shape, so an in-place rewrite of it is noticed later
+					m->samples = SampleAfterPush(cur, m->fullPrec, m->localPush);
+				}
+				RestoreWeightsIfLost(*m);  // a rebuild keeps the push but may bring the piece's own weights back
+				PublishMod(*m);
 				++m;
 				continue;
 			}
@@ -1031,6 +1213,9 @@ namespace DCF
 					m->ours.reset(cur);
 					m->inPlace = true;
 					m->adopted = false;
+					m->samples = SampleAfterPush(cur, m->fullPrec, m->localPush);
+					RestoreWeightsIfLost(*m);
+					PublishMod(*m);
 					++inPlaceCount;
 					++m;
 					continue;
@@ -1042,8 +1227,16 @@ namespace DCF
 			m = st.mods.erase(m);
 			redo = true;
 		}
-		if (keptCount || inPlaceCount) {
+		if (keptCount || inPlaceCount || rewrittenCount) {
 			ScheduleRefresh(a_id);  // a rebuild usually means new morphs (script tools, RaceMenu sliders)
+		}
+		if (rewrittenCount) {
+			static std::atomic<int> logged{ 0 };
+			const int               n = logged.fetch_add(1);
+			if (n < 10 || n % 100 == 0) {
+				logger::info("{:08X}: push put back on {} shape(s) another mod rewrote in place (body morph update without a rebuild){}", a_id,
+					rewrittenCount, n == 9 ? " - further cases are logged every 100th time" : "");
+			}
 		}
 		if (keptCount) {
 			logger::info("{:08X}: {} shape(s) rebuilt by RaceMenu with the push included ({} added in its rebuilds so far)", a_id, keptCount,
@@ -1087,5 +1280,11 @@ namespace DCF
 	{
 		std::scoped_lock l(g_trackedLock);
 		return g_tracked.contains(a_id);
+	}
+
+	std::vector<RE::FormID> TrackedActors()
+	{
+		std::scoped_lock l(g_trackedLock);
+		return { g_tracked.begin(), g_tracked.end() };
 	}
 }

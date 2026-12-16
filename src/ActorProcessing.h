@@ -22,6 +22,7 @@ namespace DCF
 		std::vector<Vec>                   localPush;        // inflate: what was added, per vertex
 		bool                               inPlace = false;  // push written into another mod's rebuild
 		std::uint64_t                      coverSig = 0;     // cull: which shapes were hiding the body
+		std::shared_ptr<const WeightPatch> weights;          // bone weights written into the shape (push out and hide-body pieces)
 	};
 
 	struct ActorState
@@ -53,6 +54,29 @@ namespace DCF
 
 	bool PushInPlace(RE::NiSkinPartition* a_part, bool a_fullPrec, const std::vector<Vec>& a_push, float a_sign, std::string& a_why);
 
+	// Whether the push recorded in a record's samples is still in a shape. Another mod can write
+	// fresh vertex positions into the same shape (RaceMenu without the shape callback): the
+	// partition stays the same object, but our push is gone.
+	enum class PushPresence
+	{
+		kUnknown,
+		kPresent,
+		kMissing
+	};
+	PushPresence CheckPush(RE::NiSkinPartition* a_part, bool a_fullPrec, const std::vector<PushSample>& a_samples);
+
+	// Samples of where the pushed vertices sit now, with the push included.
+	std::vector<PushSample> SampleAfterPush(RE::NiSkinPartition* a_part, bool a_fullPrec, const std::vector<Vec>& a_push);
+
+	// Puts a record's push back when another mod rewrote its attached shape in place without it.
+	bool RestorePushIfLost(Modified& a_mod);
+
+	// Puts a record's bone weights back when the attached shape no longer has them.
+	bool RestoreWeightsIfLost(Modified& a_mod);
+
+	// Hands a record's push and bone weights to the RaceMenu shape callback (or withdraws them).
+	void PublishMod(const Modified& a_mod);
+
 	void RevertMod(Modified& a_mod);
 
 	void SetTracked(RE::FormID a_id, bool a_tracked);
@@ -70,6 +94,7 @@ namespace DCF
 		Role               role;
 		bool               torso = false;  // shape of the slot 32 piece
 		const RE::TESForm* item = nullptr;  // armor it belongs to
+		bool               weights = false;  // bone weights matched to the body (push out and hide-body pieces)
 	};
 
 	bool Modifies(Role a_role);
@@ -93,6 +118,7 @@ namespace DCF
 		Source          onSource = Source::kDefault;
 		std::string     key;  // normalized shape name, as stored
 		Role            role = Role::kReference;
+		bool            weights = false;  // bone weight matching on for it (whatever its role)
 		bool            used = true;     // false: left alone
 		bool            torso = false;   // belongs to the slot 32 piece
 		std::string     reason;
@@ -196,4 +222,6 @@ namespace DCF
 	void SetTracked(RE::FormID a_id, bool a_tracked);
 
 	bool IsTracked(RE::FormID a_id);
+
+	std::vector<RE::FormID> TrackedActors();
 }

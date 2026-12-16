@@ -11,6 +11,7 @@
 #include "Culling.h"
 #include "Inflation.h"
 #include "MeshApply.h"
+#include "WeightMatch.h"
 #include "RaceMenuPush.h"
 #include "ActorProcessing.h"
 #include "Scheduler.h"
