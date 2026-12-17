@@ -934,12 +934,21 @@ namespace DCF
 			job->raws.shrink_to_fit();
 			const auto decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
 			std::vector<std::uint32_t> covers, refs;
+			const auto                 notSurface = SplitNames(job->cfg.notSurfaceNames);
 			for (std::uint32_t i = 0; i < job->meshes.size(); ++i) {
 				auto r = job->meshes[i].role;
 				if (r == Role::kCover) {
 					covers.push_back(i);
 				}
 				if (r == Role::kReference || r == Role::kCullBody) {
+					// genital / anus shapes and the like: still hidden under covers (their own role),
+					// but pieces are not pushed out of them and take no bone weights from them
+					if (NameMatches(job->meshes[i].name.c_str(), notSurface)) {
+						if (!t_quiet) {
+							logger::info("  '{}': not used as body surface (NotBodySurfaceNames)", job->meshes[i].name);
+						}
+						continue;
+					}
 					refs.push_back(i);
 				}
 			}

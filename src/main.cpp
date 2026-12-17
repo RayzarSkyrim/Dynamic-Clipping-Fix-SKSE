@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.0.2 (release)
+// Dynamic Clipping Fix 1.0.3 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 2, 0 },
+	.Version = REL::Version{ 1, 0, 3, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -126,6 +126,7 @@ namespace DCF
 		g_cfg.hotkey = std::clamp(i("Hotkey", d.hotkey), 0, 255);
 		g_cfg.bodyNames = IniGet("BodyShapeNames", d.bodyNames);
 		g_cfg.ignoreNames = IniGet("IgnoreShapeNames", d.ignoreNames);
+		g_cfg.notSurfaceNames = IniGet("NotBodySurfaceNames", d.notSurfaceNames);
 		g_cfg.excludeSlots = IniGet("ExcludeSlots", d.excludeSlots);
 		g_cfg.language = IniGet("Language", d.language);
 		g_cfg.limbCoverDistance = std::clamp(f("LimbCoverDistance", d.limbCoverDistance), 0.1f, 10.0f);
@@ -174,6 +175,7 @@ namespace DCF
 		IniSet("BodyShapeNames", s.bodyNames);
 		WritePrivateProfileStringA("Settings", "InflateShapeNames", nullptr, g_iniPath.string().c_str());  // removed setting
 		IniSet("IgnoreShapeNames", s.ignoreNames);
+		IniSet("NotBodySurfaceNames", s.notSurfaceNames);
 		IniSet("ExcludeSlots", s.excludeSlots);
 		IniSet("Language", s.language);
 		IniSet("LimbCoverDistance", std::format("{:.2f}", s.limbCoverDistance));
@@ -237,6 +239,7 @@ namespace DCF
 		char ignoreBuf[512]{};
 		char slotBuf[128]{};
 		char physBuf[512]{};
+		char surfBuf[512]{};
 		bool buffersLoaded = false;
 
 		// Status lines come from the processing code in English; shown in the menu language.
@@ -303,6 +306,7 @@ namespace DCF
 				strncpy_s(ignoreBuf, g_cfg.ignoreNames.c_str(), _TRUNCATE);
 				strncpy_s(slotBuf, g_cfg.excludeSlots.c_str(), _TRUNCATE);
 				strncpy_s(physBuf, g_cfg.dynamicBones.c_str(), _TRUNCATE);
+				strncpy_s(surfBuf, g_cfg.notSurfaceNames.c_str(), _TRUNCATE);
 				buffersLoaded = true;
 			}
 			const Settings before = CopySettings();
@@ -457,7 +461,13 @@ namespace DCF
 
 			Text("%s", I18n::T("Shape names (comma separated, partial and case-insensitive)"));
 			InputText(I18n::L("Body shapes").c_str(), bodyBuf, sizeof(bodyBuf));
-			InputText(I18n::L("Off in Auto mode").c_str(), ignoreBuf, sizeof(ignoreBuf));
+			InputText(I18n::L("Body shapes never pushed against").c_str(), surfBuf, sizeof(surfBuf));
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Body shapes that pieces are never pushed out of and never take bone weights from\n"
+						   "(genital and anus shapes of 3BA and BHUNP, which make panties bulge or explode).\n"
+						   "They are still hidden under pieces that cover them, like the rest of the body."));
+			}
+			s.notSurfaceNames = surfBuf;			InputText(I18n::L("Off in Auto mode").c_str(), ignoreBuf, sizeof(ignoreBuf));
 			if (IsItemHovered()) {
 				SetTooltip("%s", I18n::T("Shapes in Auto mode that are left alone (hair, capes, collars, ...).\nBody parts with these names are skipped entirely."));
 			}
@@ -468,7 +478,7 @@ namespace DCF
 			}
 			s.ignoreNames = ignoreBuf;
 			s.excludeSlots = slotBuf;
-			changed |= s.bodyNames != before.bodyNames || s.ignoreNames != before.ignoreNames ||
+			changed |= s.bodyNames != before.bodyNames || s.ignoreNames != before.ignoreNames || s.notSurfaceNames != before.notSurfaceNames ||
 			           s.excludeSlots != before.excludeSlots;
 
 			s.hotkey = std::clamp(s.hotkey, 0, 255);

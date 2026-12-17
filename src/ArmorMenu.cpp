@@ -44,6 +44,7 @@ namespace DCF
 				text = I18n::T("Actor not loaded.");
 			} else {
 				const auto              cfg = CopySettings();
+				const auto              notSurface = SplitNames(cfg.notSurfaceNames);
 				std::vector<ShapeEntry> entries;
 				{
 					const bool prev = t_quiet;
@@ -125,6 +126,10 @@ namespace DCF
 						case Role::kInflate:
 							what = cfg.inflateEnabled ? "pushed out of the body" : "pushed out (pushing switched off)";
 							break;
+						}
+						if ((e.role == Role::kCullBody || e.role == Role::kReference) && NameMatches(e.geom->name.c_str(), notSurface)) {
+							what = e.role == Role::kCullBody ? "body: hidden under pieces set to hide it, never pushed against" :
+							                                   "body part: never pushed against";
 						}
 					}
 					bool          applied = false;

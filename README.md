@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.0.2 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.0.3 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -166,6 +166,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Field | Default | Meaning |
 |---|---|---|
 | Body shapes | `3BA,BaseShape,CBBE,UBE,BHUNP,Body` | Names that identify the body. |
+| Body shapes never pushed against | `BaseShapeVagina,BaseShapeAnus,3BA_Vagina,3BA_Anus` | Body shapes that pieces are never pushed out of and never take bone weights from – by default the genital and anus shapes of 3BA and BHUNP, which made panties bulge or explode. They are still hidden under pieces that cover them. |
 | Off in Auto mode | `cape,cloak,hair,virtual,collar` | Auto shapes left alone entirely. |
 | Off in Auto mode: slots | `35,36,42` | Equipment slots left alone in Auto mode. Items that also use slot 32 are not excluded. |
 
@@ -346,6 +347,7 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `Language` | `en` | language code = translation file name |
 | `BodyShapeNames` | `3BA,BaseShape,CBBE,UBE,BHUNP,Body` | comma separated |
 | `IgnoreShapeNames` | `cape,cloak,hair,virtual,collar` | comma separated |
+| `NotBodySurfaceNames` | `BaseShapeVagina,BaseShapeAnus,3BA_Vagina,3BA_Anus` | comma separated |
 | `ExcludeSlots` | `35,36,42` | slot numbers 30–61 |
 | `HighlightColor` | `00E5FF` | glow color, RRGGBB |
 | `BoneWeightMatching` | `0` | 0 / 1 – main switch for [bone weight matching](#bone-weight-matching) |
@@ -449,6 +451,7 @@ All fields are optional; anything missing uses the default.
 | Too much body hidden (e.g. a gap under the chest) | Paint a keep-visible mask for the piece, or set it to *Push out*. |
 | Lace / sheer piece shows no body underneath | Keep *See-through shapes are pushed out instead of hiding the body* on, or set the shape to *Push out*. |
 | Glove fingers or boots bulge | Lower the *Hands/feet* limits, or set *Hands/feet maximum push* to 0. |
+| Panties or other tight pieces bulge or explode around the crotch | Add the body's genital or anus shape names to *Body shapes never pushed against* (3BA and BHUNP ones are in by default). |
 | A piece clips into the body only while moving (animations) | Switch on *Match armor bone weights to the body*, or set the piece to *On* under *Bone weights*. The log lists how many vertices were matched per shape and why others were left alone. |
 | A piece moves oddly after matching bone weights (stretching, physics parts stiff) | Set that shape's *Bone weights* to *Off*, add its physics bones to *Physics bones*, or lower *Full match within*. |
 | A piece sinks into the body for a moment after a body morph change, then pops back out | Keep *Redo shapes other mods rebuild* on and lower *Check for silent rewrites every (s)*. |

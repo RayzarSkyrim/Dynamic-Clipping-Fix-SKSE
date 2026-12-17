@@ -1,6 +1,6 @@
 @echo off
 rem CMake build (Ninja, Release) from a Visual Studio developer environment.
-rem CommonLibSSE-NG: https://github.com/alandtse/CommonLibSSE-NG (branch ng); 1.0.2 was built against commit fd60ebdfeabcc5b5c2832a1a7bf3c318c03df0d3.
+rem CommonLibSSE-NG: https://github.com/alandtse/CommonLibSSE-NG (branch ng); 1.0.3 was built against commit fd60ebdfeabcc5b5c2832a1a7bf3c318c03df0d3.
 rem Needs VCPKG_ROOT (vcpkg clone) and CommonLibSSE-NG: a checkout in extern\CommonLibSSE, or CommonLibSSEPath_NG.
 rem Set these for your machine (or define them in the environment before running).
 rem   VCPKG_ROOT           vcpkg clone (not Visual Studio's bundled copy)

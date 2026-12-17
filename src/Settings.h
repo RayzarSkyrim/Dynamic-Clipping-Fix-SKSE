@@ -4,7 +4,7 @@
 namespace DCF
 {
 
-	inline constexpr auto kVersionText = "1.0.2 (release)";
+	inline constexpr auto kVersionText = "1.0.3 (release)";
 	inline constexpr std::uint32_t kCosaveID = 'DCFX';
 	inline constexpr std::uint32_t kRecordSelected = 'SELA';
 	inline constexpr std::uint32_t kRecordVersion = 1;
@@ -39,6 +39,9 @@ namespace DCF
 		int   hotkey = 0x42;          // F8 (DirectInput scan code)
 		std::string bodyNames = "3BA,BaseShape,CBBE,UBE,BHUNP,Body";
 		std::string ignoreNames = "cape,cloak,hair,virtual,collar";
+		// body shapes that are never used as the body surface pieces are pushed out of (or take bone
+		// weights from); still hidden under covering pieces like the rest of the body
+		std::string notSurfaceNames = "BaseShapeVagina,BaseShapeAnus,3BA_Vagina,3BA_Anus";
 		std::string excludeSlots = "35,36,42";  // amulet, ring, circlet: Off in Auto mode
 		std::string language = "en";  // menu language: a file in Translations/DynamicClippingFix, or "en"
 		float limbCoverDistance = 1.5f;  // arms and legs: pieces must sit closer than this to hide them

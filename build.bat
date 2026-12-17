@@ -1,6 +1,6 @@
 @echo off
 rem Quick local build without CMake: compiles src\*.cpp with a precompiled header and links the DLL into out\.
-rem CommonLibSSE-NG: https://github.com/alandtse/CommonLibSSE-NG (branch ng); 1.0.2 was built against commit fd60ebdfeabcc5b5c2832a1a7bf3c318c03df0d3.
+rem CommonLibSSE-NG: https://github.com/alandtse/CommonLibSSE-NG (branch ng); 1.0.3 was built against commit fd60ebdfeabcc5b5c2832a1a7bf3c318c03df0d3.
 rem Set these for your machine (or define them in the environment before running).
 rem   CLIB      CommonLibSSE-NG source folder
 rem   CLIB_LIB  CommonLibSSE.lib built from it
