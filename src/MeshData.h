@@ -115,6 +115,11 @@ namespace DCF
 		std::vector<std::vector<std::uint16_t>> partBones;   // partition -> its bone list
 		std::shared_ptr<WeightPatch> weightPatch;  // result
 		std::uint32_t             weightChanged = 0;
+		bool                      matchRegion = false;  // weights matched only in the pushed crotch area
+		// lid closing an opening in a body shape (pushing only; no game shape behind it)
+		std::int32_t              patchOf = -1;    // body mesh the opening is in
+		std::uint32_t             patchTri = 0;    // a body triangle on the opening's edge (orientation)
+		std::vector<std::pair<std::uint32_t, std::uint8_t>> patchRim;  // body triangle + edge bit along the opening (closed by the lid)
 	};
 
 	// Largest bounding-box side of a set of points; negative when any point is not finite.
@@ -172,6 +177,7 @@ namespace DCF
 		bool                               wantPosed = false;  // keep posed (world) positions (mask painting)
 		bool                               wantWeights = false;  // keep each vertex's main bone weights (mask painter posing, weight matching)
 		bool                               matchWeights = false;  // new bone weights are computed for this shape
+		bool                               matchRegion = false;   // ... only in the pushed crotch area
 	};
 
 	// Main thread only: copies what Decode needs. No conversions here.

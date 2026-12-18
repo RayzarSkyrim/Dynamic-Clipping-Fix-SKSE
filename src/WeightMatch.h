@@ -19,7 +19,11 @@ namespace DCF
 	//  - written only with bones the vertex's partitions can address, at most four.
 	// Positions are not touched: vertex buffers hold bind-pose positions, so the new weights
 	// move each vertex exactly as the body point under it moves.
-	void ComputeWeights(std::vector<Mesh>& a_meshes, std::uint32_t a_piece, const std::vector<std::uint32_t>& a_refs, const Settings& a_cfg);
+	// Pieces with matchRegion set (crotch body weights) are matched only around their pushed
+	// vertices in the crotch area: weighted to genital bones or to both thighs, or near a filler
+	// shape (a_fillers: genital/anus shapes never pushed against), fading out over a few units.
+	void ComputeWeights(std::vector<Mesh>& a_meshes, std::uint32_t a_piece, const std::vector<std::uint32_t>& a_refs, const Settings& a_cfg,
+		const std::vector<std::uint32_t>& a_fillers);
 
 	// Main thread. Writes a patch's new (a_ours) or original bytes into a partition and uploads
 	// the changed vertex buffers.

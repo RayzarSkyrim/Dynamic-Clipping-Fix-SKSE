@@ -527,6 +527,7 @@ namespace DCF
 			a_out.boneName[b] = a_raw.bones[b].name;
 		}
 		a_out.matchWeights = a_raw.matchWeights;
+		a_out.matchRegion = a_raw.matchRegion;
 		if (a_raw.matchWeights && L.hasSkin) {
 			// --- skinning bytes, partition bone lists, and which vertices share a slot in a GPU buffer
 			a_out.origSkin.resize(L.total);

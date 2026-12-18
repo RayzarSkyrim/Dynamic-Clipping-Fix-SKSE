@@ -855,8 +855,12 @@ namespace DCF
 				// a hide-body piece with matched weights keeps its positions: read as attached (its own
 				// weights are put back in the copy below)
 			}
+			bool matchRegion = false;  // crotch body weights only
 			if (role == Role::kInflate && c.weights) {
 				matchThis = true;
+			} else if (role == Role::kInflate && cfg.crotchWeights) {
+				matchThis = true;
+				matchRegion = true;
 			}
 			// bone weights this plugin wrote into the shape being read: read with the shape's own
 			const WeightPatch* skinOrig = mod && mod->weights && base == mod->ours.get() ? mod->weights.get() : nullptr;
@@ -874,6 +878,7 @@ namespace DCF
 			raw.refresh = refreshThis;
 			raw.torsoCover = c.torso && role == Role::kCover;
 			raw.matchWeights = matchThis;
+			raw.matchRegion = matchRegion;
 			if (Modifies(role) || matchThis) {
 				++toChange;
 				refreshing += refreshThis ? 1 : 0;
@@ -933,8 +938,11 @@ namespace DCF
 			job->raws.clear();
 			job->raws.shrink_to_fit();
 			const auto decodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
-			std::vector<std::uint32_t> covers, refs;
+			std::vector<std::uint32_t> covers, refs, fillers;
 			const auto                 notSurface = SplitNames(job->cfg.notSurfaceNames);
+			// identical copies of a body shape (an outfit attached for two slots) are used once as surface
+			std::unordered_set<std::uint64_t> surfaceSeen;
+			std::uint32_t                     surfaceDupes = 0;
 			for (std::uint32_t i = 0; i < job->meshes.size(); ++i) {
 				auto r = job->meshes[i].role;
 				if (r == Role::kCover) {
@@ -947,17 +955,33 @@ namespace DCF
 						if (!t_quiet) {
 							logger::info("  '{}': not used as body surface (NotBodySurfaceNames)", job->meshes[i].name);
 						}
+						if (surfaceSeen.insert(HashMesh(job->meshes[i]) ^ 0x46494C4Cull).second) {
+							fillers.push_back(i);
+						}
+						continue;
+					}
+					if (!surfaceSeen.insert(HashMesh(job->meshes[i])).second) {
+						++surfaceDupes;
 						continue;
 					}
 					refs.push_back(i);
 				}
+			}
+			if (surfaceDupes && !t_quiet) {
+				logger::info("  {} identical copies of body shapes used once as body surface", surfaceDupes);
+			}
+			// the openings those shapes leave in the body: closed with a lid for pushing (only when
+			// something is pushed out at all)
+			if (job->cfg.fillBodyHoles && !fillers.empty() &&
+				std::any_of(job->meshes.begin(), job->meshes.end(), [](const Mesh& a_m) { return a_m.role == Role::kInflate; })) {
+				AddHolePatches(job->meshes, refs, fillers);
 			}
 			// Results only depend on the shapes and settings, so identical inputs are served from the
 			// cache: redoing a shape another mod rebuilt then takes milliseconds.
 			const auto& c = job->cfg;
 			const std::uint64_t cfgHash = HashFloats({ c.coverDistance, c.cullMargin, c.clearance, c.inflateSearch, c.smoothRadius, c.maxPush,
 				c.maxDepth, c.matchBones ? 1.0f : 0.0f, c.handsFeetSeparate ? 1.0f : 0.0f, c.hfClearance, c.hfMaxPush, c.hfMaxDepth,
-				c.limbCoverDistance, c.gapMargin, 2.0f, static_cast<float>(c.pushStyle) });
+				c.limbCoverDistance, c.gapMargin, 7.0f, static_cast<float>(c.pushStyle), c.fillBodyHoles ? 1.0f : 0.0f, c.crotchWeights ? 1.0f : 0.0f });
 			std::uint64_t coverHash = cfgHash, refHash = cfgHash;
 			for (auto i : covers) {
 				coverHash = HashMix(coverHash, HashMesh(job->meshes[i]) ^ (job->meshes[i].torsoCover ? 0x5bd1e995ull : 0ull));
@@ -984,7 +1008,7 @@ namespace DCF
 				const auto ts = std::chrono::steady_clock::now();
 				auto       key = HashMix(HashMesh(m) ^ static_cast<std::uint64_t>(m.role), m.role == Role::kCullBody ? coverHash : refHash);
 				if (m.matchWeights) {
-					key = HashMix(key, WeightSettingsHash(job->cfg));
+					key = HashMix(key, WeightSettingsHash(job->cfg) ^ (m.matchRegion ? 0x43524F5443480001ull : 0ull));
 				}
 				if (CacheGet(key, m)) {
 					++fromCache;
@@ -1001,10 +1025,11 @@ namespace DCF
 								for (auto r : refs) {
 									refData[r] = BuildRefData(job->meshes[r]);
 								}
+								FinishPatchRefData(job->meshes, refData);
 							}
 							ComputeInflate(job->meshes, i, refs, job->cfg, refData);
 						}
-						ComputeWeights(job->meshes, i, refs, job->cfg);
+						ComputeWeights(job->meshes, i, refs, job->cfg, fillers);
 					}
 					CachePut(key, m);
 				} catch (const std::exception& e) {

@@ -48,7 +48,8 @@ namespace DCF
 		}
 	}
 
-	void ComputeWeights(std::vector<Mesh>& a_meshes, std::uint32_t a_piece, const std::vector<std::uint32_t>& a_refs, const Settings& a_cfg)
+	void ComputeWeights(std::vector<Mesh>& a_meshes, std::uint32_t a_piece, const std::vector<std::uint32_t>& a_refs, const Settings& a_cfg,
+		const std::vector<std::uint32_t>& a_fillers)
 	{
 		auto& m = a_meshes[a_piece];
 		m.weightPatch.reset();
@@ -74,6 +75,82 @@ namespace DCF
 				logger::info("  '{}': bone weights left as they are (no body weights could be read)", m.name);
 			}
 			return;
+		}
+
+		// --- crotch body weights: only the pushed crotch area, fading out around it
+		std::vector<float> region;
+		if (m.matchRegion) {
+			region.assign(m.world.size(), 0.0f);
+			constexpr float kFillerReach = 4.0f;  // pushed vertices this close to a genital/anus shape
+			constexpr float kFade = 3.0f;          // surface distance over which the area fades out
+			Grid            fill(kFillerReach);
+			for (auto fi : a_fillers) {
+				const auto& fm = a_meshes[fi];
+				for (std::uint32_t i = 0; i < fm.world.size(); ++i) {
+					if (fm.world[i].x < kFar) {
+						fill.Add(fm.world[i], fm.world[i], { fi, i });
+					}
+				}
+			}
+			std::unordered_map<const char*, std::uint8_t> kind;  // bit 0 genital, 1 left thigh, 2 right thigh
+			auto kindOf = [&](const char* a_name) -> std::uint8_t {
+				if (!a_name) {
+					return 0;
+				}
+				auto [it, inserted] = kind.try_emplace(a_name, std::uint8_t{ 0 });
+				if (inserted) {
+					std::string n(a_name);
+					std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+					for (auto t : { "vagina", "pussy", "clit", "labia", "anus" }) {
+						if (n.find(t) != std::string::npos) {
+							it->second |= 1;
+						}
+					}
+					if (n.find("l thigh") != std::string::npos) {
+						it->second |= 2;
+					}
+					if (n.find("r thigh") != std::string::npos) {
+						it->second |= 4;
+					}
+				}
+				return it->second;
+			};
+			const auto                 w = Weld(m);
+			std::vector<std::uint8_t>  isSrc(w.pos.size(), 0);
+			std::vector<std::uint32_t> src;
+			for (std::uint32_t mi = 0; mi < m.world.size(); ++mi) {
+				if (mi >= m.disp.size() || m.disp[mi].Dot(m.disp[mi]) < 1e-8f || m.world[mi].x >= kFar) {
+					continue;  // not pushed
+				}
+				std::uint8_t k = 0;
+				if (mi < m.bones.size()) {
+					for (auto b : m.bones[mi]) {
+						k |= kindOf(b);
+					}
+				}
+				bool crotch = (k & 1) || (k & 6) == 6;
+				if (!crotch) {
+					const Vec& p = m.world[mi];
+					fill.Query(p - Vec{ kFillerReach, kFillerReach, kFillerReach }, p + Vec{ kFillerReach, kFillerReach, kFillerReach }, [&](const TriRef& r) {
+						if (!crotch) {
+							const Vec& q = a_meshes[r.mesh].world[r.tri];
+							crotch = (q - p).Dot(q - p) <= kFillerReach * kFillerReach;
+						}
+					});
+				}
+				if (crotch && !isSrc[w.id[mi]]) {
+					isSrc[w.id[mi]] = 1;
+					src.push_back(w.id[mi]);
+				}
+			}
+			if (src.empty()) {
+				return;  // nothing pushed in the crotch area
+			}
+			const auto dist = SurfaceDistance(w, src, kFade);
+			for (std::uint32_t mi = 0; mi < m.world.size(); ++mi) {
+				const float d = dist[w.id[mi]];
+				region[mi] = d <= 0.0f ? 1.0f : (d < kFade ? 1.0f - d / kFade : 0.0f);
+			}
 		}
 
 		const float matchDist = a_cfg.weightDistance;
@@ -149,6 +226,10 @@ namespace DCF
 			if (parts.empty() || p.x >= kFar) {
 				continue;  // not drawn
 			}
+			if (!region.empty() && region[mi] <= 0.0f) {
+				groupResult[g] = -2;  // outside the crotch area: another copy of the slot may be inside
+				continue;
+			}
 
 			// --- the piece's own weights, decoded the way the GPU reads them
 			const auto&   sb = m.origSkin[mi];
@@ -202,7 +283,10 @@ namespace DCF
 				continue;
 			}
 			const float d = std::sqrt(bestD2);
-			const float f = d <= matchDist ? 1.0f : (fade > 0.0f ? 1.0f - (d - matchDist) / fade : 0.0f);
+			float       f = d <= matchDist ? 1.0f : (fade > 0.0f ? 1.0f - (d - matchDist) / fade : 0.0f);
+			if (!region.empty()) {
+				f *= region[mi];
+			}
 			if (f <= 0.0f) {
 				++skFar;
 				continue;
@@ -379,9 +463,9 @@ namespace DCF
 		}
 		m.weightChanged = static_cast<std::uint32_t>(patch->verts.size());
 		if (!t_quiet) {
-			logger::info("  '{}': bone weights matched to the body on {} vertices ({} already matching; left alone: {} too far or on other bones, "
+			logger::info("  '{}': bone weights matched to the body{} on {} vertices ({} already matching; left alone: {} too far or on other bones, "
 						 "{} where the body moves with bones the piece lacks, {} on physics or piece-only bones, {} not addressable in their partition)",
-				m.name, m.weightChanged, same, skFar, skLost, skPhysics, skPalette);
+				m.name, m.matchRegion ? " in the pushed crotch area" : "", m.weightChanged, same, skFar, skLost, skPhysics, skPalette);
 		}
 		if (!patch->verts.empty()) {
 			m.weightPatch = std::move(patch);

@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.0.3 (release)
+// Dynamic Clipping Fix 1.0.4 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 3, 0 },
+	.Version = REL::Version{ 1, 0, 4, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -127,6 +127,8 @@ namespace DCF
 		g_cfg.bodyNames = IniGet("BodyShapeNames", d.bodyNames);
 		g_cfg.ignoreNames = IniGet("IgnoreShapeNames", d.ignoreNames);
 		g_cfg.notSurfaceNames = IniGet("NotBodySurfaceNames", d.notSurfaceNames);
+		g_cfg.fillBodyHoles = i("FillBodyHoles", d.fillBodyHoles) != 0;
+		g_cfg.crotchWeights = i("CrotchBodyWeights", d.crotchWeights) != 0;
 		g_cfg.excludeSlots = IniGet("ExcludeSlots", d.excludeSlots);
 		g_cfg.language = IniGet("Language", d.language);
 		g_cfg.limbCoverDistance = std::clamp(f("LimbCoverDistance", d.limbCoverDistance), 0.1f, 10.0f);
@@ -176,6 +178,8 @@ namespace DCF
 		WritePrivateProfileStringA("Settings", "InflateShapeNames", nullptr, g_iniPath.string().c_str());  // removed setting
 		IniSet("IgnoreShapeNames", s.ignoreNames);
 		IniSet("NotBodySurfaceNames", s.notSurfaceNames);
+		IniSet("FillBodyHoles", s.fillBodyHoles ? "1" : "0");
+		IniSet("CrotchBodyWeights", s.crotchWeights ? "1" : "0");
 		IniSet("ExcludeSlots", s.excludeSlots);
 		IniSet("Language", s.language);
 		IniSet("LimbCoverDistance", std::format("{:.2f}", s.limbCoverDistance));
@@ -408,6 +412,12 @@ namespace DCF
 			if (IsItemHovered()) {
 				SetTooltip("%s", I18n::T("Stops arm pieces being pushed away from the chest, boot tops from the belly, and so on."));
 			}
+			changed |= Checkbox(I18n::L("Close the openings left by body shapes never pushed against").c_str(), &s.fillBodyHoles);
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("The body has an opening where its genital and anus shapes sit. Without them, pieces near it\n"
+						   "can be pushed into the hole (spikes and flaps at the crotch). A flat lid across the opening is used\n"
+						   "as body surface for pushing only - it is never shown and never hides anything."));
+			}
 			Spacing();
 
 			Text("%s", I18n::T("Bone weights (animation clipping)"));
@@ -442,6 +452,13 @@ namespace DCF
 			}
 			s.dynamicBones = physBuf;
 			changed |= s.dynamicBones != before.dynamicBones;
+			changed |= Checkbox(I18n::L("Body weights for the pushed crotch area").c_str(), &s.crotchWeights);
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Pushed vertices of a piece in the crotch area take the body's bone weights there, even when\n"
+						   "bone weight matching is off. The push then keeps its direction in poses with the legs apart,\n"
+						   "instead of folding where the piece follows each thigh separately.\n"
+						   "The area stops following the piece's own genital physics bones."));
+			}
 			Spacing();
 
 			Text("%s", I18n::T("Hands and feet"));
@@ -467,7 +484,8 @@ namespace DCF
 						   "(genital and anus shapes of 3BA and BHUNP, which make panties bulge or explode).\n"
 						   "They are still hidden under pieces that cover them, like the rest of the body."));
 			}
-			s.notSurfaceNames = surfBuf;			InputText(I18n::L("Off in Auto mode").c_str(), ignoreBuf, sizeof(ignoreBuf));
+			s.notSurfaceNames = surfBuf;
+			InputText(I18n::L("Off in Auto mode").c_str(), ignoreBuf, sizeof(ignoreBuf));
 			if (IsItemHovered()) {
 				SetTooltip("%s", I18n::T("Shapes in Auto mode that are left alone (hair, capes, collars, ...).\nBody parts with these names are skipped entirely."));
 			}

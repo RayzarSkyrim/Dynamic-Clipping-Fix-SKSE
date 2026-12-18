@@ -212,6 +212,10 @@
     "auto: excluded slot": "",
     "auto: ignored by name list": "",
     "auto: see-through, pushed out instead of hiding the body": "",
-    "ignored by name list": ""
+    "ignored by name list": "",
+    "Close the openings left by body shapes never pushed against": "",
+    "The body has an opening where its genital and anus shapes sit. Without them, pieces near it\ncan be pushed into the hole (spikes and flaps at the crotch). A flat lid across the opening is used\nas body surface for pushing only - it is never shown and never hides anything.": "",
+    "Body weights for the pushed crotch area": "",
+    "Pushed vertices of a piece in the crotch area take the body's bone weights there, even when\nbone weight matching is off. The push then keeps its direction in poses with the legs apart,\ninstead of folding where the piece follows each thigh separately.\nThe area stops following the piece's own genital physics bones.": ""
   }
 }

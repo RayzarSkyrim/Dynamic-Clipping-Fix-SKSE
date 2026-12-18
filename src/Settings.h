@@ -4,7 +4,7 @@
 namespace DCF
 {
 
-	inline constexpr auto kVersionText = "1.0.3 (release)";
+	inline constexpr auto kVersionText = "1.0.4 (release)";
 	inline constexpr std::uint32_t kCosaveID = 'DCFX';
 	inline constexpr std::uint32_t kRecordSelected = 'SELA';
 	inline constexpr std::uint32_t kRecordVersion = 1;
@@ -42,6 +42,12 @@ namespace DCF
 		// body shapes that are never used as the body surface pieces are pushed out of (or take bone
 		// weights from); still hidden under covering pieces like the rest of the body
 		std::string notSurfaceNames = "BaseShapeVagina,BaseShapeAnus,3BA_Vagina,3BA_Anus";
+		// the openings those shapes leave in the body are closed with a flat lid, for pushing only
+		// (never shown, never hidden), so pieces are not pushed into the hole
+		bool  fillBodyHoles = true;
+		// pushed vertices in the crotch area take the body's bone weights there, so the push keeps
+		// its direction in poses with the legs apart (independent of the bone weight matching above)
+		bool  crotchWeights = true;
 		std::string excludeSlots = "35,36,42";  // amulet, ring, circlet: Off in Auto mode
 		std::string language = "en";  // menu language: a file in Translations/DynamicClippingFix, or "en"
 		float limbCoverDistance = 1.5f;  // arms and legs: pieces must sit closer than this to hide them

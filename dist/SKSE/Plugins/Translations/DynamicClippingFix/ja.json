@@ -212,6 +212,10 @@
     "auto: excluded slot": "自動：除外スロット",
     "auto: ignored by name list": "自動：名前リストで除外",
     "auto: see-through, pushed out instead of hiding the body": "自動：半透明のため、体を非表示にせず押し出し",
-    "ignored by name list": "名前リストで除外"
+    "ignored by name list": "名前リストで除外",
+    "Close the openings left by body shapes never pushed against": "押し出しの基準にしない体のシェイプが残す開口部を閉じる",
+    "The body has an opening where its genital and anus shapes sit. Without them, pieces near it\ncan be pushed into the hole (spikes and flaps at the crotch). A flat lid across the opening is used\nas body surface for pushing only - it is never shown and never hides anything.": "体には性器と肛門のシェイプがはまる開口部があります。それらを除外すると、近くのパーツが穴の中へ\n押し出されることがあります（股部分のトゲやめくれ）。開口部をふさぐ平らなふたを押し出し用の体表面としてだけ使います。\n表示されることはなく、何かを非表示にすることもありません。",
+    "Body weights for the pushed crotch area": "押し出した股部分に体のボーンウェイトを使う",
+    "Pushed vertices of a piece in the crotch area take the body's bone weights there, even when\nbone weight matching is off. The push then keeps its direction in poses with the legs apart,\ninstead of folding where the piece follows each thigh separately.\nThe area stops following the piece's own genital physics bones.": "股部分で押し出されたパーツの頂点に、その位置の体のボーンウェイトを使います（ボーンウェイト一致がオフでも）。\n脚を開いたポーズでも押し出しの向きが保たれ、パーツが左右の太ももに別々に追従して折れ曲がることがなくなります。\nこの部分はパーツ自身の性器物理ボーンには追従しなくなります。"
   }
 }

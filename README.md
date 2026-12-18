@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.0.3 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.0.4 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -18,6 +18,7 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [How it works](#how-it-works)
+  - [Pushing in tight areas (crotch, folds)](#pushing-in-tight-areas-crotch-folds)
   - [Bone weight matching](#bone-weight-matching)
 - [The menu](#the-menu)
   - [Settings page](#settings-page)
@@ -89,6 +90,20 @@ The `Translations` folder is optional: without it the menus are in English. See 
 
 Jewelry slots (35 amulet, 36 ring, 42 circlet) are left alone in Auto mode by default. Hands and feet have their own, smaller push limits so glove fingers and toe caps don't balloon.
 
+### Pushing in tight areas (crotch, folds)
+
+New in 1.0.4. The crotch is the hardest place to push a piece out cleanly: the piece wraps between the legs, the body has an opening there for its genital and anus shapes, and some outfits bring partial skin pieces (such as a separate thighs shape). Pushing now handles this as follows:
+
+- **Openings are closed for pushing.** Where a body shape has an opening that a shape listed under *Body shapes never pushed against* fills (the genital and anus shapes of 3BA and BHUNP), a flat lid is laid across the opening. It is used as body surface for pushing only – never shown and never hidden – so pieces are pushed over the opening instead of into it.
+- **Edges of partial body pieces are not misread.** A piece point beside the open edge of a partial skin piece (thighs, hands, feet) is no longer taken as being deep inside the body.
+- **Isolated spikes are dropped.** A single point that would need more than *Maximum push* while its neighbours need far less is a misreading: it takes its neighbours' push instead of being held out at the maximum.
+- **Tight areas are pushed as one smooth layer.** Where neighbouring points would be pushed in clearly different directions (the crotch and similar folds), the push is recalculated as a smooth field that still clears the body, fading into the normal result around it. Both push styles use this.
+- **Stacked layers stay in order.** Where a piece has two layers of its own fabric over the same stretch of body (a doubled gusset, folds, hems), the outer layer is kept outside the inner one, so the inner side never shows through. The two sides of a strip pressed into a crease are not treated as layers.
+- **The pushed crotch area follows the body's bone weights.** Pushed vertices in the crotch area take the body's bone weights there (even with bone weight matching switched off), so the push keeps its direction in poses with the legs apart instead of folding where the piece follows each thigh separately. That area no longer follows the piece's own genital physics bones.
+- Identical copies of a body shape (an outfit attached for two slots) are used once as body surface.
+
+The first two can be switched off on the Settings page (*Close the openings left by body shapes never pushed against*, *Body weights for the pushed crotch area*).
+
 ### Bone weight matching
 
 > **EXPERIMENTAL.** New in 1.0.2 and not yet widely tested. Leave it off unless a piece clips in animation, and report anything odd with the log.
@@ -149,6 +164,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Maximum depth | Body deeper inside a piece than this is left alone – real clipping is shallow; deeper overlap is usually intended. |
 | See-through shapes are pushed out instead of hiding the body (Auto) | Lace, mesh and sheer shapes (alpha blending/testing, or material opacity below 1.0) are pushed out in Auto hide mode instead of hiding the body. A shape explicitly set to *Hide body* still hides it. |
 | Only push away from body parts on the same bones | Stops arm pieces being pushed away from the chest, boot tops from the belly, etc. |
+| Close the openings left by body shapes never pushed against | **On** by default. Lays a flat lid across the body's genital and anus openings, used for pushing only, so pieces are not pushed into the hole. See [Pushing in tight areas](#pushing-in-tight-areas-crotch-folds). |
 | Hands and feet | Separate clearance, maximum push and maximum depth for parts weighted to hand, finger, foot and toe bones. |
 
 **Bone weights (animation clipping)** – EXPERIMENTAL, see [Bone weight matching](#bone-weight-matching)
@@ -160,6 +176,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Fade out over | Further out, the match fades back to the piece's own weights over this distance. |
 | Leave alone where the body uses other bones (share) | A vertex is left as it is when more than this share of the body's weight there is on bones the piece doesn't have, or on physics bones. |
 | Physics bones (never matched) | Bone names driven by physics (comma separated, partial, not case-sensitive). The piece's weights on them are kept. |
+| Body weights for the pushed crotch area | **On** by default, independent of the main switch. Pushed vertices in the crotch area take the body's bone weights, so the push keeps its direction with the legs apart. |
 
 **Shape names** (comma separated, partial, not case-sensitive)
 
@@ -348,6 +365,8 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `BodyShapeNames` | `3BA,BaseShape,CBBE,UBE,BHUNP,Body` | comma separated |
 | `IgnoreShapeNames` | `cape,cloak,hair,virtual,collar` | comma separated |
 | `NotBodySurfaceNames` | `BaseShapeVagina,BaseShapeAnus,3BA_Vagina,3BA_Anus` | comma separated |
+| `FillBodyHoles` | `1` | 0 / 1 – close the openings those shapes leave in the body, for pushing only |
+| `CrotchBodyWeights` | `1` | 0 / 1 – pushed crotch area takes the body's bone weights |
 | `ExcludeSlots` | `35,36,42` | slot numbers 30–61 |
 | `HighlightColor` | `00E5FF` | glow color, RRGGBB |
 | `BoneWeightMatching` | `0` | 0 / 1 – main switch for [bone weight matching](#bone-weight-matching) |
@@ -451,7 +470,7 @@ All fields are optional; anything missing uses the default.
 | Too much body hidden (e.g. a gap under the chest) | Paint a keep-visible mask for the piece, or set it to *Push out*. |
 | Lace / sheer piece shows no body underneath | Keep *See-through shapes are pushed out instead of hiding the body* on, or set the shape to *Push out*. |
 | Glove fingers or boots bulge | Lower the *Hands/feet* limits, or set *Hands/feet maximum push* to 0. |
-| Panties or other tight pieces bulge or explode around the crotch | Add the body's genital or anus shape names to *Body shapes never pushed against* (3BA and BHUNP ones are in by default). |
+| Panties or other tight pieces bulge or explode around the crotch | Add the body's genital or anus shape names to *Body shapes never pushed against* (3BA and BHUNP ones are in by default), and keep *Close the openings left by body shapes never pushed against* and *Body weights for the pushed crotch area* on. If an outfit brings its own partial skin pieces (e.g. a separate `Thighs` shape) and still misbehaves, add that name to the list too. |
 | A piece clips into the body only while moving (animations) | Switch on *Match armor bone weights to the body*, or set the piece to *On* under *Bone weights*. The log lists how many vertices were matched per shape and why others were left alone. |
 | A piece moves oddly after matching bone weights (stretching, physics parts stiff) | Set that shape's *Bone weights* to *Off*, add its physics bones to *Physics bones*, or lower *Full match within*. |
 | A piece sinks into the body for a moment after a body morph change, then pops back out | Keep *Redo shapes other mods rebuild* on and lower *Check for silent rewrites every (s)*. |
