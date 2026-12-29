@@ -88,6 +88,15 @@ namespace DCF
 	extern std::mutex                                g_ovLock;
 	extern std::map<RE::FormID, ArmorOverride>       g_overrides;
 	extern std::map<std::string, ArmorOverride>      g_shared;
+
+	// shared per-actor fix settings ("actors" by reference, "actorBases" by base NPC); under g_ovLock
+	struct SharedActor
+	{
+		std::string name;  // readable name
+		bool        on = true;
+	};
+	extern std::map<std::string, SharedActor> g_sharedActorRefs;
+	extern std::map<std::string, SharedActor> g_sharedActorBases;
 	inline constexpr std::uint32_t                   kRecordOverrides = 'OVRD';
 	inline constexpr std::uint32_t                   kOverridesVersion = 7;
 	extern std::atomic<bool>                         g_editShared;

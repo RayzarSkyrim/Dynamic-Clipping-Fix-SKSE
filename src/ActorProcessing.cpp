@@ -334,6 +334,34 @@ namespace DCF
 		return bodies;
 	}
 
+	// Genital addons (Schlongs of Skyrim, The New Gentleman): an item carrying one of the keywords, or in
+	// Schlongs of Skyrim's genital armor list, or a shape The New Gentleman attaches to the skin in slot 52.
+	bool IsGenitalItem(RE::TESForm* a_item, const std::vector<std::string>& a_keywords)
+	{
+		auto* armor = a_item ? a_item->As<RE::TESObjectARMO>() : nullptr;
+		if (!armor) {
+			return false;
+		}
+		if (!a_keywords.empty()) {
+			for (std::uint32_t k = 0; k < armor->numKeywords; ++k) {
+				auto* kw = armor->keywords[k];
+				if (!kw) {
+					continue;
+				}
+				std::string ed = kw->GetFormEditorID();
+				std::transform(ed.begin(), ed.end(), ed.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				if (std::find(a_keywords.begin(), a_keywords.end(), ed) != a_keywords.end()) {
+					return true;
+				}
+			}
+		}
+		static RE::BGSListForm* sosList = []() -> RE::BGSListForm* {
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			return dh ? dh->LookupForm<RE::BGSListForm>(0x000D65, "Schlongs of Skyrim - Core.esm") : nullptr;  // SOS_GenitalArmors
+		}();
+		return sosList && sosList->HasForm(armor);
+	}
+
 	std::vector<Candidate> Classify(RE::Actor* a_actor, const Settings& a_cfg, std::vector<ShapeEntry>* a_list)
 	{
 		std::vector<Candidate> out;
@@ -343,6 +371,8 @@ namespace DCF
 		}
 		const auto bodyNames = SplitNames(a_cfg.bodyNames);
 		const auto ignoreNames = SplitNames(a_cfg.ignoreNames);
+		const auto genitalKeywords = SplitNames(a_cfg.genitalKeywords);
+		const auto genitalNames = SplitNames(a_cfg.genitalNames);
 		// slot numbers (30-61) -> armor slot bits
 		std::uint32_t excludeMask = 0;
 		for (auto& t : SplitNames(a_cfg.excludeSlots)) {
@@ -372,11 +402,16 @@ namespace DCF
 			}
 			const bool isSkin = obj.item == skinArmor;
 			const bool hasBody = bodyItem && obj.item == bodyItem;  // every copy of the slot 32 item
+			// genital addon: the whole item (own item with a genital keyword or in SOS's list, or the
+			// skin's slot 52 attachment where The New Gentleman puts it), or shapes by name below
+			const bool genitalItem = (isSkin && i == 22) || (!hasBody && IsGenitalItem(obj.item, genitalKeywords));
+			std::vector<std::string> genital;  // genital addons: never handled
 
 			std::vector<RE::BSGeometry*> skinShapes, otherShapes;
 			std::vector<std::string>     unlit;  // shapes without a lighting shader: never handled
 			std::vector<std::string>     fluid;  // PPA cum layers: never handled
 			std::vector<std::string>     overlays;  // RaceMenu overlays: never handled
+			std::unordered_set<RE::BSGeometry*> genitalSurface;  // genital addon skin shapes kept as body surface
 			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* g) -> RE::BSVisit::BSVisitControl {
 				if (!g || !seenGeoms.insert(g).second || g->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {
 					return RE::BSVisit::BSVisitControl::kContinue;
@@ -400,6 +435,16 @@ namespace DCF
 				}
 				if (IsRaceMenuOverlay(g)) {
 					overlays.emplace_back(g->name.c_str());
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				if (genitalItem || NameMatches(g->name.c_str(), genitalNames)) {
+					// never changed; with "use as body surface" its skin shapes still count as body parts
+					if (a_cfg.genitalSurface && IsSkinShape(g)) {
+						genitalSurface.insert(g);
+						skinShapes.push_back(g);
+					} else {
+						genital.emplace_back(g->name.c_str());
+					}
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				(IsSkinShape(g) ? skinShapes : otherShapes).push_back(g);
@@ -426,13 +471,28 @@ namespace DCF
 						skipped += std::format(" '{}'", n);
 					}
 				}
+				if (!genital.empty()) {
+					skipped += std::format(", {} skipped (genital addon):", genital.size());
+					for (auto& n : genital) {
+						skipped += std::format(" '{}'", n);
+					}
+				}
+				if (!genitalSurface.empty()) {
+					skipped += std::format(", {} genital addon shape(s) used as body surface only", genitalSurface.size());
+				}
 				logger::info("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes{}", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
 					obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size(), skipped);
 			}
 
 			// the largest-skin-shape fallback only for the slot 32 attachment itself, so a hands or
 			// feet mesh of the same item is never taken for the body
-			const auto bodies = hasBody ? FindBodies(skinShapes, otherShapes, bodyNames, i == RE::BIPED_OBJECTS::kBody) :
+			std::vector<RE::BSGeometry*> bodySkin;
+			for (auto g : skinShapes) {
+				if (!genitalSurface.contains(g)) {
+					bodySkin.push_back(g);
+				}
+			}
+			const auto bodies = hasBody ? FindBodies(bodySkin, otherShapes, bodyNames, i == RE::BIPED_OBJECTS::kBody) :
 			                              std::vector<RE::BSGeometry*>{};
 			auto isBody = [&](RE::BSGeometry* g) { return std::find(bodies.begin(), bodies.end(), g) != bodies.end(); };
 
@@ -489,7 +549,14 @@ namespace DCF
 					e.reasonUi = pieceOn.on ? I18n::F("fix switched off for the shape ({})", I18n::T(src)) :
 					                          I18n::F("fix switched off for the piece ({})", I18n::T(src));
 				} else if (eff == Mode::kAuto) {
-					if (excludedSlot) {
+					// whole fix switched off: Auto shapes are left alone unless the piece or the shape was
+					// switched on explicitly (this save or the shared file)
+					const bool explicitOn = pieceOn.source != Source::kDefault || shapeOn.source != Source::kDefault;
+					if (!g_fixEnabled && !explicitOn) {
+						eff = Mode::kOff;
+						e.reason = "auto: fix switched off globally";
+						e.reasonUi = I18n::T(e.reason);
+					} else if (excludedSlot) {
 						eff = Mode::kOff;
 						e.reason = "auto: excluded slot";
 						e.reasonUi = I18n::T(e.reason);

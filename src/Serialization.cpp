@@ -9,18 +9,18 @@ namespace DCF
 
 	void OnSave(SKSE::SerializationInterface* a_intfc)
 	{
-		std::vector<RE::FormID> ids;
+		std::map<RE::FormID, bool> actors;
 		{
 			std::scoped_lock l(g_selLock);
-			ids.assign(g_selected.begin(), g_selected.end());
+			actors = g_actorFix;
 		}
-		if (!a_intfc->OpenRecord(kRecordSelected, kRecordVersion)) {
+		if (!a_intfc->OpenRecord(kRecordActors, kActorsVersion)) {
 			return;
 		}
-		const auto n = static_cast<std::uint32_t>(ids.size());
-		a_intfc->WriteRecordData(n);
-		for (auto id : ids) {
+		a_intfc->WriteRecordData(static_cast<std::uint32_t>(actors.size()));
+		for (auto& [id, on] : actors) {
 			a_intfc->WriteRecordData(id);
+			a_intfc->WriteRecordData(static_cast<std::uint8_t>(on ? 1 : 0));
 		}
 
 		std::map<RE::FormID, ArmorOverride> ov;
@@ -221,33 +221,48 @@ namespace DCF
 	void OnLoad(SKSE::SerializationInterface* a_intfc)
 	{
 		std::uint32_t type, version, length;
-		std::set<RE::FormID> ids;
+		std::map<RE::FormID, bool> actors;
 		std::map<RE::FormID, ArmorOverride> ov;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
 			if (type == kRecordOverrides && version >= 1 && version <= kOverridesVersion) {
 				ReadOverrides(a_intfc, version, ov);
 				continue;
 			}
+			if (type == kRecordActors && version == kActorsVersion) {
+				std::uint32_t n = 0;
+				a_intfc->ReadRecordData(n);
+				for (std::uint32_t i = 0; i < n; ++i) {
+					RE::FormID   id = 0, fixed = 0;
+					std::uint8_t on = 1;
+					a_intfc->ReadRecordData(id);
+					a_intfc->ReadRecordData(on);
+					if (a_intfc->ResolveFormID(id, fixed)) {
+						actors[fixed] = on != 0;
+					}
+				}
+				continue;
+			}
 			if (type != kRecordSelected || version != kRecordVersion) {
 				continue;
 			}
+			// saves made before 1.1: the selected actors are set to On
 			std::uint32_t n = 0;
 			a_intfc->ReadRecordData(n);
 			for (std::uint32_t i = 0; i < n; ++i) {
 				RE::FormID id = 0, fixed = 0;
 				a_intfc->ReadRecordData(id);
 				if (a_intfc->ResolveFormID(id, fixed)) {
-					ids.insert(fixed);
+					actors.emplace(fixed, true);
 				}
 			}
 		}
-		logger::info("Save loaded: {} selected actor(s), this save's own settings for {} armor piece(s)", ids.size(), ov.size());
+		logger::info("Save loaded: {} actor setting(s), this save's own settings for {} armor piece(s)", actors.size(), ov.size());
 		{
 			std::scoped_lock l(g_ovLock);
 			g_overrides = std::move(ov);
 		}
 		std::scoped_lock l(g_selLock);
-		g_selected = std::move(ids);
+		g_actorFix = std::move(actors);
 	}
 
 	void OnRevert(SKSE::SerializationInterface*)
@@ -257,7 +272,7 @@ namespace DCF
 			g_overrides.clear();
 		}
 		std::scoped_lock l(g_selLock);
-		g_selected.clear();
+		g_actorFix.clear();
 		g_status.clear();
 	}
 }

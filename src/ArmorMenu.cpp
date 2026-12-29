@@ -269,11 +269,39 @@ namespace DCF
 			using namespace ImGuiMCP;
 			Listing::RequestIfDue();
 
-			// whose equipment: the player and the selected actors
+			// whose equipment: the player, the actors set to On, and the one picked on the Nearby actors page
 			std::vector<RE::FormID> ids{ 0x14 };
 			{
-				std::scoped_lock l(g_selLock);
-				ids.insert(ids.end(), g_selected.begin(), g_selected.end());
+				static std::mutex              cacheLock;
+				static std::vector<RE::FormID> cached;
+				static auto                    when = std::chrono::steady_clock::time_point{};
+				const auto                     now = std::chrono::steady_clock::now();
+				if (now - when > std::chrono::seconds(1)) {  // the shared entries need a look at the loaded actors
+					when = now;
+					SKSE::GetTaskInterface()->AddTask([]() {
+						auto on = ActorsSetOn();
+						std::scoped_lock l(cacheLock);
+						cached = std::move(on);
+					});
+				}
+				std::vector<RE::FormID> setOn;
+				{
+					std::scoped_lock l(cacheLock);
+					setOn = cached;
+				}
+				for (auto id : setOn) {
+					if (id != 0x14) {
+						ids.push_back(id);
+					}
+				}
+				RE::FormID shownNow;
+				{
+					std::scoped_lock l(Listing::lock);
+					shownNow = Listing::actor;
+				}
+				if (std::find(ids.begin(), ids.end(), shownNow) == ids.end() && shownNow) {
+					ids.push_back(shownNow);
+				}
 			}
 			std::vector<std::string> labels;
 			for (auto id : ids) {

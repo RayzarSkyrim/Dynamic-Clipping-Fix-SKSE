@@ -4,6 +4,10 @@
 namespace DCF
 {
 
+	// Settings page "Set key": the next keyboard key pressed becomes the actor toggle key (1) or the
+	// global on/off key (2). 0: not waiting.
+	inline std::atomic<int> g_keyCapture{ 0 };
+
 	// ---------------------------------------------------------------- events and input
 
 	class Events :
@@ -87,22 +91,39 @@ namespace DCF
 			if (!a_event) {
 				return RE::BSEventNotifyControl::kContinue;
 			}
-			int hotkey;
+			int hotkey, globalKey;
 			{
 				std::scoped_lock l(g_cfgLock);
 				hotkey = g_cfg.hotkey;
+				globalKey = g_cfg.globalHotkey;
 			}
 			for (auto e = *a_event; e; e = e->next) {
 				auto button = e->AsButtonEvent();
-				if (!button || !button->IsDown() || button->GetDevice() != RE::INPUT_DEVICE::kKeyboard ||
-					static_cast<int>(button->GetIDCode()) != hotkey) {
+				if (!button || !button->IsDown() || button->GetDevice() != RE::INPUT_DEVICE::kKeyboard) {
+					continue;
+				}
+				const int code = static_cast<int>(button->GetIDCode());
+				if (const int cap = g_keyCapture.load(); cap != 0) {
+					if (code != 0x01) {  // Esc cancels
+						std::scoped_lock l(g_cfgLock);
+						(cap == 1 ? g_cfg.hotkey : g_cfg.globalHotkey) = code;
+						IniSet(cap == 1 ? "Hotkey" : "GlobalToggleHotkey", std::format("0x{:02X}", code));
+					}
+					g_keyCapture = 0;
+					continue;
+				}
+				if (code == 0 || (code != hotkey && code != globalKey)) {
 					continue;
 				}
 				auto ui = RE::UI::GetSingleton();
 				if (!ui || ui->GameIsPaused() || ui->IsMenuOpen(RE::Console::MENU_NAME)) {
 					continue;
 				}
-				SKSE::GetTaskInterface()->AddTask([]() { ToggleCrosshairActor(); });
+				if (code == globalKey) {
+					SKSE::GetTaskInterface()->AddTask([]() { SetFixEnabled(!g_fixEnabled.load(), true); });
+				} else {
+					SKSE::GetTaskInterface()->AddTask([]() { ToggleCrosshairActor(); });
+				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
 		}
@@ -116,19 +137,28 @@ namespace DCF
 				RE::SendHUDMessage::ShowHUDMessage("Dynamic Clipping Fix: no actor under the crosshair");
 				return;
 			}
-			bool on;
-			{
-				std::scoped_lock l(g_selLock);
-				on = g_selected.insert(actor->GetFormID()).second;
-				if (!on) {
-					g_selected.erase(actor->GetFormID());
-				}
+			// switches the actor between handled and not handled, in this save: an own entry that
+			// makes it handled is dropped first, and only if that is not enough is the opposite set
+			const auto cfg = CopySettings();
+			if (cfg.mode == 0) {
+				const auto own = SaveActorFix(actor->GetFormID());
+				const bool on = !(own && *own);
+				SetSaveActorFix(actor->GetFormID(), on ? std::optional<bool>(true) : std::nullopt);
+				const auto msg = std::format("Dynamic Clipping Fix: {} set to {} - mode is 'player only', so actors are not handled", actor->GetDisplayFullName(), on ? "on" : "default");
+				RE::SendHUDMessage::ShowHUDMessage(msg.c_str());
+				return;
 			}
+			const bool was = IsEligible(actor, cfg);
+			const auto own = SaveActorFix(actor->GetFormID());
+			if (own && *own == was) {
+				SetSaveActorFix(actor->GetFormID(), std::nullopt);
+			}
+			if (IsEligible(actor, cfg) == was) {
+				SetSaveActorFix(actor->GetFormID(), !was);
+			}
+			const bool on = IsEligible(actor, cfg);
 			const auto msg = std::format("Dynamic Clipping Fix: {} for {}", on ? "on" : "off", actor->GetDisplayFullName());
 			RE::SendHUDMessage::ShowHUDMessage(msg.c_str());
-			if (on && CopySettings().mode == 0) {
-				RE::SendHUDMessage::ShowHUDMessage("Dynamic Clipping Fix: mode is 'player only' - selected actors are ignored");
-			}
 			Schedule(actor->GetFormID(), 0, true);
 		}
 	};

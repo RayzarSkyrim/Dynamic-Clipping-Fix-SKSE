@@ -176,8 +176,8 @@ namespace DCF
 		std::vector<RE::FormID> ids;
 		ids.push_back(0x14);
 		if (a_cfg.mode == 1) {
-			std::scoped_lock l(g_selLock);
-			ids.insert(ids.end(), g_selected.begin(), g_selected.end());
+			auto on = ActorsSetOn();  // this save's and the shared file's (loaded actors)
+			ids.insert(ids.end(), on.begin(), on.end());
 		} else if (a_cfg.mode == 2) {
 			if (auto pl = RE::ProcessLists::GetSingleton()) {
 				for (auto& h : pl->highActorHandles) {

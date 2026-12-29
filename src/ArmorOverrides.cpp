@@ -99,6 +99,8 @@ namespace DCF
 	std::map<RE::FormID, ArmorOverride>       g_overrides;  // save layer
 	std::map<std::string, ArmorOverride>      g_shared;     // shared layer
 	std::atomic<bool>                         g_editShared{ false };  // menu: which layer edits go to
+	std::map<std::string, SharedActor>        g_sharedActorRefs;
+	std::map<std::string, SharedActor>        g_sharedActorBases;
 
 	std::string FormKey(const RE::TESForm* a_form)
 	{
@@ -388,6 +390,8 @@ namespace DCF
 	void LoadShared()
 	{
 		std::map<std::string, ArmorOverride> loaded;
+		std::map<std::string, SharedActor>   refs, bases;
+		bool                                 fixOn = true;
 		const auto path = SharedPath();
 		std::ifstream f(path, std::ios::binary);
 		if (f) {
@@ -396,7 +400,28 @@ namespace DCF
 			doc.Parse(text.c_str());
 			if (doc.HasParseError() || !doc.IsObject()) {
 				logger::warn("{}: not valid JSON (offset {}) - shared settings not loaded", path.string(), doc.GetErrorOffset());
-			} else if (doc.HasMember("armors") && doc["armors"].IsObject()) {
+			} else {
+			if (doc.HasMember("fixEnabled") && doc["fixEnabled"].IsBool()) {
+				fixOn = doc["fixEnabled"].GetBool();
+			}
+			for (auto [section, out] : { std::pair{ "actors", &refs }, std::pair{ "actorBases", &bases } }) {
+				if (!doc.HasMember(section) || !doc[section].IsObject()) {
+					continue;
+				}
+				auto& sec = doc[section];
+				for (auto it = sec.MemberBegin(); it != sec.MemberEnd(); ++it) {
+					if (!it->value.IsObject() || !it->value.HasMember("fix") || !it->value["fix"].IsBool()) {
+						continue;
+					}
+					SharedActor a;
+					a.on = it->value["fix"].GetBool();
+					if (it->value.HasMember("name") && it->value["name"].IsString()) {
+						a.name = it->value["name"].GetString();
+					}
+					(*out)[it->name.GetString()] = std::move(a);
+				}
+			}
+			if (doc.HasMember("armors") && doc["armors"].IsObject()) {
 				auto& armors = doc["armors"];
 				for (auto ait = armors.MemberBegin(); ait != armors.MemberEnd(); ++ait) {
 					auto& a = *ait;
@@ -476,10 +501,16 @@ namespace DCF
 					loaded[a.name.GetString()] = std::move(o);
 				}
 			}
+			}
 		}
 		logger::info("Shared armor settings: {} armor piece(s) from {}", loaded.size(), path.filename().string());
 		std::scoped_lock l(g_ovLock);
 		g_shared = std::move(loaded);
+		g_sharedActorRefs = std::move(refs);
+		g_sharedActorBases = std::move(bases);
+		g_fixEnabled = fixOn;
+		logger::info("Shared actor settings: {} actor(s), {} base NPC(s); fix {}", g_sharedActorRefs.size(), g_sharedActorBases.size(),
+			fixOn ? "on" : "OFF (only pieces and shapes given their own settings are handled)");
 	}
 
 	// caller holds g_ovLock
@@ -491,6 +522,27 @@ namespace DCF
 		w.StartObject();
 		w.Key("version");
 		w.Int(1);
+		w.Key("fixEnabled");
+		w.Bool(g_fixEnabled.load());
+		for (auto [section, src] : { std::pair{ "actors", &g_sharedActorRefs }, std::pair{ "actorBases", &g_sharedActorBases } }) {
+			if (src->empty()) {
+				continue;
+			}
+			w.Key(section);
+			w.StartObject();
+			for (auto& [key, a] : *src) {
+				w.Key(key.c_str());
+				w.StartObject();
+				if (!a.name.empty()) {
+					w.Key("name");
+					w.String(a.name.c_str());
+				}
+				w.Key("fix");
+				w.Bool(a.on);
+				w.EndObject();
+			}
+			w.EndObject();
+		}
 		w.Key("armors");
 		w.StartObject();
 		for (auto& [key, o] : g_shared) {

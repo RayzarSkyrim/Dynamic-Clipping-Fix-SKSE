@@ -26,4 +26,5 @@
 #include "Glow.h"
 #include "MaskPainter.h"
 #include "ArmorMenu.h"
+#include "NearbyMenu.h"
 #include "PluginMain.h"

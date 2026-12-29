@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.0.4 (release)
+// Dynamic Clipping Fix 1.1.0 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 4, 0 },
+	.Version = REL::Version{ 1, 1, 0, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -124,6 +124,11 @@ namespace DCF
 		g_cfg.postLoadDelay = std::clamp(f("PostLoadRefreshDelay", d.postLoadDelay), 0.0f, 30.0f);
 		g_cfg.periodicCheck = std::clamp(f("PeriodicCheckInterval", d.periodicCheck), 0.0f, 30.0f);
 		g_cfg.hotkey = std::clamp(i("Hotkey", d.hotkey), 0, 255);
+		g_cfg.globalHotkey = std::clamp(i("GlobalToggleHotkey", d.globalHotkey), 0, 255);
+		g_cfg.nearbyRadius = std::clamp(f("NearbyScanRadius", d.nearbyRadius), 100.0f, 20000.0f);
+		g_cfg.genitalKeywords = IniGet("GenitalAddonKeywords", d.genitalKeywords);
+		g_cfg.genitalNames = IniGet("GenitalAddonShapeNames", d.genitalNames);
+		g_cfg.genitalSurface = i("GenitalAddonsAsBodySurface", d.genitalSurface) != 0;
 		g_cfg.bodyNames = IniGet("BodyShapeNames", d.bodyNames);
 		g_cfg.ignoreNames = IniGet("IgnoreShapeNames", d.ignoreNames);
 		g_cfg.notSurfaceNames = IniGet("NotBodySurfaceNames", d.notSurfaceNames);
@@ -174,6 +179,11 @@ namespace DCF
 		IniSet("PostLoadRefreshDelay", std::format("{:.1f}", s.postLoadDelay));
 		IniSet("PeriodicCheckInterval", std::format("{:.1f}", s.periodicCheck));
 		IniSet("Hotkey", std::format("0x{:02X}", s.hotkey));
+		IniSet("GlobalToggleHotkey", std::format("0x{:02X}", s.globalHotkey));
+		IniSet("NearbyScanRadius", std::format("{:.0f}", s.nearbyRadius));
+		IniSet("GenitalAddonKeywords", s.genitalKeywords);
+		IniSet("GenitalAddonShapeNames", s.genitalNames);
+		IniSet("GenitalAddonsAsBodySurface", s.genitalSurface ? "1" : "0");
 		IniSet("BodyShapeNames", s.bodyNames);
 		WritePrivateProfileStringA("Settings", "InflateShapeNames", nullptr, g_iniPath.string().c_str());  // removed setting
 		IniSet("IgnoreShapeNames", s.ignoreNames);
@@ -200,16 +210,158 @@ namespace DCF
 		return g_cfg;
 	}
 
-	// ---------------------------------------------------------------- selected actors
+	// ---------------------------------------------------------------- actors
 
-	std::mutex                   g_selLock;
-	std::set<RE::FormID>         g_selected;
-	std::map<RE::FormID, std::string> g_status;  // per-actor summary for the menu
+	std::mutex                        g_selLock;
+	std::map<RE::FormID, bool>        g_actorFix;  // this save: true = on, false = off
+	std::map<RE::FormID, std::string> g_status;    // per-actor summary for the menu
+	std::atomic<bool>                 g_fixEnabled{ true };
+
+	std::string ActorRefKey(const RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsPlayerRef() || a_actor->IsDynamicForm()) {
+			return {};  // the player is the same form in every save; references made in game have no stable key
+		}
+		return FormKey(a_actor);
+	}
+
+	const RE::TESNPC* ActorBaseForm(RE::Actor* a_actor)
+	{
+		auto* npc = a_actor ? a_actor->GetActorBase() : nullptr;
+		if (npc && npc->IsDynamicForm()) {
+			// spawned from a leveled list: the temporary base was made from this NPC
+			if (auto* lvl = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>(); lvl && lvl->templateBase) {
+				if (auto* t = lvl->templateBase->As<RE::TESNPC>()) {
+					npc = t;
+				}
+			}
+		}
+		return npc;
+	}
+
+	std::string ActorBaseKey(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsPlayerRef()) {
+			return {};
+		}
+		auto* npc = ActorBaseForm(a_actor);
+		return npc && !npc->IsDynamicForm() ? FormKey(npc) : std::string{};
+	}
+
+	std::optional<bool> SaveActorFix(RE::FormID a_id)
+	{
+		std::scoped_lock l(g_selLock);
+		if (auto it = g_actorFix.find(a_id); it != g_actorFix.end()) {
+			return it->second;
+		}
+		return std::nullopt;
+	}
+
+	void SetSaveActorFix(RE::FormID a_id, std::optional<bool> a_on)
+	{
+		std::scoped_lock l(g_selLock);
+		if (a_on) {
+			g_actorFix[a_id] = *a_on;
+		} else {
+			g_actorFix.erase(a_id);
+		}
+	}
+
+	std::optional<bool> SharedActorFix(RE::Actor* a_actor, bool a_base)
+	{
+		const auto key = a_base ? ActorBaseKey(a_actor) : ActorRefKey(a_actor);
+		if (key.empty()) {
+			return std::nullopt;
+		}
+		std::scoped_lock l(g_ovLock);
+		auto&            m = a_base ? g_sharedActorBases : g_sharedActorRefs;
+		if (auto it = m.find(key); it != m.end()) {
+			return it->second.on;
+		}
+		return std::nullopt;
+	}
+
+	void SetSharedActorFix(RE::Actor* a_actor, bool a_base, std::optional<bool> a_on)
+	{
+		const auto key = a_base ? ActorBaseKey(a_actor) : ActorRefKey(a_actor);
+		if (key.empty()) {
+			return;
+		}
+		std::string name;
+		if (a_base) {
+			auto* npc = ActorBaseForm(a_actor);
+			name = npc ? npc->GetName() : "";
+		} else {
+			name = a_actor->GetDisplayFullName();
+		}
+		std::scoped_lock l(g_ovLock);
+		auto&            m = a_base ? g_sharedActorBases : g_sharedActorRefs;
+		if (a_on) {
+			m[key] = SharedActor{ name, *a_on };
+		} else {
+			m.erase(key);
+		}
+		WriteSharedLocked();
+	}
+
+	ActorFixResolved ResolveActorFix(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return {};
+		}
+		if (auto v = SaveActorFix(a_actor->GetFormID())) {
+			return { v, ActorSource::kSave };
+		}
+		if (auto v = SharedActorFix(a_actor, false)) {
+			return { v, ActorSource::kSharedRef };
+		}
+		if (auto v = SharedActorFix(a_actor, true)) {
+			return { v, ActorSource::kSharedBase };
+		}
+		return {};
+	}
+
+	std::vector<RE::FormID> ActorsSetOn()
+	{
+		std::set<RE::FormID> ids;
+		{
+			std::scoped_lock l(g_selLock);
+			for (auto& [id, on] : g_actorFix) {
+				if (on) {
+					ids.insert(id);
+				}
+			}
+		}
+		bool anyShared;
+		{
+			std::scoped_lock l(g_ovLock);
+			anyShared = !g_sharedActorRefs.empty() || !g_sharedActorBases.empty();
+		}
+		if (anyShared) {
+			if (auto pl = RE::ProcessLists::GetSingleton()) {
+				for (auto* list : { &pl->highActorHandles, &pl->middleHighActorHandles }) {
+					for (auto& h : *list) {
+						if (auto a = h.get(); a && !a->IsPlayerRef()) {
+							if (auto r = ResolveActorFix(a.get()); r.on && *r.on) {
+								ids.insert(a->GetFormID());
+							}
+						}
+					}
+				}
+			}
+		}
+		return { ids.begin(), ids.end() };
+	}
 
 	bool IsSelected(RE::FormID a_id)
 	{
-		std::scoped_lock l(g_selLock);
-		return g_selected.contains(a_id);
+		auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+		if (!a) {
+			auto v = SaveActorFix(a_id);
+			return v && *v;
+		}
+		auto r = ResolveActorFix(a);
+		return r.on && *r.on;
 	}
 
 	void SetStatus(RE::FormID a_id, std::string a_text)
@@ -226,14 +378,29 @@ namespace DCF
 		if (a_actor->IsPlayerRef()) {
 			return a_cfg.includePlayer;
 		}
-		switch (a_cfg.mode) {
-		case 0:
-			return false;
-		case 1:
-			return IsSelected(a_actor->GetFormID());
-		default:
-			return true;
+		if (a_cfg.mode == 0) {
+			return false;  // player only: actor settings are kept but not used
 		}
+		if (auto r = ResolveActorFix(a_actor); r.on) {
+			return *r.on;  // set on or off for this actor (this save, or shared)
+		}
+		return a_cfg.mode == 2;
+	}
+
+	void SetFixEnabled(bool a_on, bool a_announce)
+	{
+		if (g_fixEnabled.exchange(a_on) == a_on) {
+			return;
+		}
+		{
+			std::scoped_lock l(g_ovLock);
+			WriteSharedLocked();
+		}
+		logger::info("Fix switched {} globally", a_on ? "on" : "off");
+		if (a_announce) {
+			RE::SendHUDMessage::ShowHUDMessage(a_on ? "Dynamic Clipping Fix: on" : "Dynamic Clipping Fix: off (pieces given their own settings still fixed)");
+		}
+		ApplyModeChange();
 	}
 
 	namespace Menu
@@ -244,7 +411,74 @@ namespace DCF
 		char slotBuf[128]{};
 		char physBuf[512]{};
 		char surfBuf[512]{};
+		char genKwBuf[512]{};
+		char genNameBuf[512]{};
 		bool buffersLoaded = false;
+
+		// DirectInput scan code -> key name for the menu
+		std::string KeyName(int a_code)
+		{
+			static const std::map<int, const char*> names{ { 0x01, "Esc" }, { 0x0E, "Backspace" }, { 0x0F, "Tab" }, { 0x1C, "Enter" }, { 0x1D, "Left Ctrl" },
+				{ 0x2A, "Left Shift" }, { 0x36, "Right Shift" }, { 0x38, "Left Alt" }, { 0x39, "Space" }, { 0x3A, "Caps Lock" }, { 0x3B, "F1" }, { 0x3C, "F2" },
+				{ 0x3D, "F3" }, { 0x3E, "F4" }, { 0x3F, "F5" }, { 0x40, "F6" }, { 0x41, "F7" }, { 0x42, "F8" }, { 0x43, "F9" }, { 0x44, "F10" }, { 0x57, "F11" },
+				{ 0x58, "F12" }, { 0x45, "Num Lock" }, { 0x46, "Scroll Lock" }, { 0x47, "Num 7" }, { 0x48, "Num 8" }, { 0x49, "Num 9" }, { 0x4A, "Num -" },
+				{ 0x4B, "Num 4" }, { 0x4C, "Num 5" }, { 0x4D, "Num 6" }, { 0x4E, "Num +" }, { 0x4F, "Num 1" }, { 0x50, "Num 2" }, { 0x51, "Num 3" },
+				{ 0x52, "Num 0" }, { 0x53, "Num ." }, { 0x9C, "Num Enter" }, { 0x9D, "Right Ctrl" }, { 0xB5, "Num /" }, { 0xB8, "Right Alt" }, { 0xC7, "Home" },
+				{ 0xC8, "Up" }, { 0xC9, "Page Up" }, { 0xCB, "Left" }, { 0xCD, "Right" }, { 0xCF, "End" }, { 0xD0, "Down" }, { 0xD1, "Page Down" },
+				{ 0xD2, "Insert" }, { 0xD3, "Delete" }, { 0x29, "`" }, { 0x0C, "-" }, { 0x0D, "=" }, { 0x1A, "[" }, { 0x1B, "]" }, { 0x27, ";" }, { 0x28, "'" },
+				{ 0x2B, "\\" }, { 0x33, "," }, { 0x34, "." }, { 0x35, "/" } };
+			if (a_code == 0) {
+				return I18n::T("Unbound");
+			}
+			if (auto it = names.find(a_code); it != names.end()) {
+				return it->second;
+			}
+			static const char* row1 = "1234567890";
+			if (a_code >= 0x02 && a_code <= 0x0B) {
+				return std::string(1, row1[a_code - 0x02]);
+			}
+			static const std::map<int, char> letters{ { 0x10, 'Q' }, { 0x11, 'W' }, { 0x12, 'E' }, { 0x13, 'R' }, { 0x14, 'T' }, { 0x15, 'Y' }, { 0x16, 'U' },
+				{ 0x17, 'I' }, { 0x18, 'O' }, { 0x19, 'P' }, { 0x1E, 'A' }, { 0x1F, 'S' }, { 0x20, 'D' }, { 0x21, 'F' }, { 0x22, 'G' }, { 0x23, 'H' }, { 0x24, 'J' },
+				{ 0x25, 'K' }, { 0x26, 'L' }, { 0x2C, 'Z' }, { 0x2D, 'X' }, { 0x2E, 'C' }, { 0x2F, 'V' }, { 0x30, 'B' }, { 0x31, 'N' }, { 0x32, 'M' } };
+			if (auto it = letters.find(a_code); it != letters.end()) {
+				return std::string(1, it->second);
+			}
+			return std::format("0x{:02X}", a_code);
+		}
+
+		// "Key: F8  [Set key] [Unbind]"; a_which: 1 actor toggle key, 2 global on/off key
+		void KeyRow(const char* a_label, int a_which, int a_code, const char* a_tip)
+		{
+			using namespace ImGuiMCP;
+			PushID(a_which);
+			const bool waiting = g_keyCapture.load() == a_which;
+			Text("%s: %s", a_label, waiting ? I18n::T("press a key... (Esc cancels)") : KeyName(a_code).c_str());
+			if (IsItemHovered()) {
+				SetTooltip("%s", a_tip);
+			}
+			SameLine();
+			if (Button(I18n::L(waiting ? "Cancel" : "Set key").c_str())) {
+				g_keyCapture = waiting ? 0 : a_which;
+			}
+			SameLine();
+			if (a_code == 0) {
+				BeginDisabled();
+			}
+			if (Button(I18n::L("Unbind").c_str())) {
+				{
+					std::scoped_lock l(g_cfgLock);
+					(a_which == 1 ? g_cfg.hotkey : g_cfg.globalHotkey) = 0;
+				}
+				IniSet(a_which == 1 ? "Hotkey" : "GlobalToggleHotkey", "0x00");
+				if (waiting) {
+					g_keyCapture = 0;
+				}
+			}
+			if (a_code == 0) {
+				EndDisabled();
+			}
+			PopID();
+		}
 
 		// Status lines come from the processing code in English; shown in the menu language.
 		std::string StatusText(const std::string& a_status)
@@ -311,6 +545,8 @@ namespace DCF
 				strncpy_s(slotBuf, g_cfg.excludeSlots.c_str(), _TRUNCATE);
 				strncpy_s(physBuf, g_cfg.dynamicBones.c_str(), _TRUNCATE);
 				strncpy_s(surfBuf, g_cfg.notSurfaceNames.c_str(), _TRUNCATE);
+				strncpy_s(genKwBuf, g_cfg.genitalKeywords.c_str(), _TRUNCATE);
+				strncpy_s(genNameBuf, g_cfg.genitalNames.c_str(), _TRUNCATE);
 				buffersLoaded = true;
 			}
 			const Settings before = CopySettings();
@@ -319,6 +555,25 @@ namespace DCF
 
 			Text("Dynamic Clipping Fix %s", kVersionText);
 			LanguagePicker();
+			Separator();
+
+			{
+				bool on = g_fixEnabled.load();
+				if (Checkbox(I18n::L("Fix enabled").c_str(), &on)) {
+					SKSE::GetTaskInterface()->AddTask([on]() { SetFixEnabled(on, false); });
+				}
+				if (IsItemHovered()) {
+					SetTooltip("%s", I18n::T("Switches the whole fix on or off, at any time. Off: shapes in Auto mode are left alone.\n"
+							   "Pieces and shapes given their own mode, or switched on, on the Equipped armor page\n"
+							   "(in this save or in the shared file) are still fixed. Stored in the shared file, so it applies to every save."));
+				}
+				if (!on) {
+					SameLine();
+					TextDisabled("%s", I18n::T("(only pieces and shapes given their own settings are fixed)"));
+				}
+				KeyRow(I18n::T("On/off key"), 2, before.globalHotkey,
+					I18n::T("Switches the fix on and off in game. Unbound: only the checkbox above switches it."));
+			}
 			Separator();
 
 			changed |= Checkbox(I18n::L("Hide the body under pieces (culling)").c_str(), &s.cullEnabled);
@@ -363,10 +618,8 @@ namespace DCF
 						   "after body morphs and late equipment have settled. 0 = off."));
 			}
 			changed |= Checkbox(I18n::L("Include the player").c_str(), &s.includePlayer);
-			changed |= InputInt(I18n::L("Toggle key (DirectInput code)").c_str(), &s.hotkey);
-			if (IsItemHovered()) {
-				SetTooltip("%s", I18n::T("Toggles the actor under the crosshair. 66 = F8."));
-			}
+			KeyRow(I18n::T("Actor toggle key"), 1, before.hotkey,
+				I18n::T("Switches the actor under the crosshair between handled and not handled, in this save.\nUnbound: use the Nearby actors page instead."));
 			Spacing();
 
 			Text("%s", I18n::T("Culling"));
@@ -496,12 +749,35 @@ namespace DCF
 			}
 			s.ignoreNames = ignoreBuf;
 			s.excludeSlots = slotBuf;
+			Spacing();
+			Text("%s", I18n::T("Genital addons (Schlongs of Skyrim, The New Gentleman)"));
+			InputText(I18n::L("Genital addons: armor keywords").c_str(), genKwBuf, sizeof(genKwBuf));
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Keyword EditorIDs (comma separated, exact, not case-sensitive). Items with one of them are genital addons:\n"
+						   "never changed and never used as body surface, whatever their settings say.\n"
+						   "Also found without keywords: Schlongs of Skyrim's genital armor list, and The New Gentleman's addons in the skin (slot 52)."));
+			}
+			InputText(I18n::L("Genital addons: shape names").c_str(), genNameBuf, sizeof(genNameBuf));
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Shape names (comma separated, partial, not case-sensitive) treated as genital addons in any item."));
+			}
+			changed |= Checkbox(I18n::L("Use genital addons as body surface").c_str(), &s.genitalSurface);
+			if (IsItemHovered()) {
+				SetTooltip("%s", I18n::T("Off (default): pieces are never pushed off a genital addon and never take bone weights from it.\n"
+						   "On: its skin shapes count as body, so nearby pieces are pushed off it (in its rest pose).\nIt is never changed either way."));
+			}
+			s.genitalKeywords = genKwBuf;
+			s.genitalNames = genNameBuf;
 			changed |= s.bodyNames != before.bodyNames || s.ignoreNames != before.ignoreNames || s.notSurfaceNames != before.notSurfaceNames ||
-			           s.excludeSlots != before.excludeSlots;
+			           s.excludeSlots != before.excludeSlots || s.genitalKeywords != before.genitalKeywords || s.genitalNames != before.genitalNames;
 
-			s.hotkey = std::clamp(s.hotkey, 0, 255);
+			s.hotkey = before.hotkey;            // keys are set by their buttons
+			s.globalHotkey = before.globalHotkey;
 			if (changed) {
 				std::scoped_lock l(g_cfgLock);
+				s.hotkey = g_cfg.hotkey;  // set by their own buttons (or a key press) meanwhile
+				s.globalHotkey = g_cfg.globalHotkey;
+				s.nearbyRadius = g_cfg.nearbyRadius;
 				g_cfg = s;
 			}
 			Spacing();
@@ -515,31 +791,28 @@ namespace DCF
 			}
 
 			Separator();
-			Text("%s", I18n::T("Selected actors"));
-			std::vector<RE::FormID>                  sel;
-			std::map<RE::FormID, std::string>        status;
+			Text("%s", I18n::T("Actors set in this save"));
+			std::map<RE::FormID, bool>        sel;
+			std::map<RE::FormID, std::string> status;
 			{
 				std::scoped_lock l(g_selLock);
-				sel.assign(g_selected.begin(), g_selected.end());
+				sel = g_actorFix;
 				status = g_status;
 			}
 			if (sel.empty()) {
-				TextWrapped("%s", I18n::T("None. Aim at an actor and press the toggle key."));
+				TextWrapped("%s", I18n::T("None. Use the Nearby actors page, or aim at an actor and press the actor toggle key."));
 			}
-			for (auto id : sel) {
+			for (auto& [id, on] : sel) {
 				auto        form = RE::TESForm::LookupByID<RE::Actor>(id);
 				std::string label = std::format("{} [{:08X}]", form ? form->GetDisplayFullName() : I18n::T("(not loaded)"), id);
 				PushID(static_cast<int>(id));
 				if (Button(I18n::L("Remove").c_str())) {
-					{
-						std::scoped_lock l(g_selLock);
-						g_selected.erase(id);
-					}
-					SKSE::GetTaskInterface()->AddTask([id]() { Schedule(id, 0); });
+					SetSaveActorFix(id, std::nullopt);
+					SKSE::GetTaskInterface()->AddTask([id]() { Schedule(id, 0, true); });
 				}
 				SameLine();
 				auto st = status.find(id);
-				Text("%s  -  %s", label.c_str(), StatusText(st != status.end() ? st->second : "waiting").c_str());
+				Text("%s  [%s]  -  %s", label.c_str(), I18n::T(on ? "On" : "Off"), StatusText(st != status.end() ? st->second : "waiting").c_str());
 				PopID();
 			}
 			Separator();
@@ -558,6 +831,7 @@ namespace DCF
 		// the framework keeps these names, so they follow the language chosen at startup
 		SKSEMenuFramework::AddSectionItem(I18n::T("Settings"), Menu::Render);
 		SKSEMenuFramework::AddSectionItem(I18n::T("Equipped armor"), Menu::RenderArmor);
+		SKSEMenuFramework::AddSectionItem(I18n::T("Nearby actors"), Menu::RenderNearby);
 		Paint::g_window = SKSEMenuFramework::AddWindow(Paint::Window, true);
 		logger::info("Menu registered");
 	}

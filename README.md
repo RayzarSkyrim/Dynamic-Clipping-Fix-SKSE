@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.0.4 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.1.0 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -22,6 +22,7 @@ Nothing is changed on disk. Each affected shape gets its own in-memory copy of i
   - [Bone weight matching](#bone-weight-matching)
 - [The menu](#the-menu)
   - [Settings page](#settings-page)
+  - [Nearby actors page](#nearby-actors-page)
   - [Equipped armor page](#equipped-armor-page)
   - [Keep-visible mask painter](#keep-visible-mask-painter)
 - [Translations](#translations)
@@ -85,6 +86,7 @@ The `Translations` folder is optional: without it the menus are in English. See 
 - Shapes without a lighting shader – physics and collision proxies such as `VirtualBody`, `VirtualGround` or SMP `boxfull` shapes, and effect layers.
 - Cum layers added by [Penetration Physics](https://www.nexusmods.com/skyrimspecialedition/mods/172002) (`PPA Fluid [...]`). They are copies of the mesh they cover; pushing them would lift the cum off the skin or the armor.
 - RaceMenu overlays (`... [Ovl0]`, `... [SOvl0]`). RaceMenu normally attaches them outside the worn armor, sharing the body's skin data, so they follow the culling by themselves; this only guards against setups that put them inside an armor.
+- **Genital addons** of Schlongs of Skyrim and The New Gentleman: never changed, never hidden under, and – by default – never used as body surface, so nearby pieces are not pushed off them and take no bone weights from them (the addon bends and moves on its own bones, so its rest pose says little about where it is). An item counts as an addon when it carries one of the *Genital addons: armor keywords* (default `SOS_Genitals`, `TNG_AddonMale`, `TNG_AddonFemale`), is in Schlongs of Skyrim's genital armor list, or is attached to the skin in slot 52 (where The New Gentleman puts it); single shapes count by *Genital addons: shape names*. Schlongs of Skyrim underwear (`SOS_Underwear`) is fixed normally.
 
 **Meshes split into partitions:** some outfits keep a separate copy of their vertices for each partition while all partitions draw from one buffer on the graphics card. These are pushed too: each vertex gets one push (from the partition that draws it, the largest if several do), written into every copy.
 
@@ -123,7 +125,7 @@ Culling and pushing fix clipping in the default pose. In animation, a piece can 
 
 ## The menu
 
-Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two pages.
+Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are three pages.
 
 ### Settings page
 
@@ -132,16 +134,18 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Setting | What it does |
 |---|---|
 | Language | Language of this mod's menus (see [Translations](#translations)). Takes effect at once and is saved right away. The section names in SKSE Menu Framework's list change after restarting the game. |
+| Fix enabled | Switches the whole fix on or off, at any time. **Off:** shapes in Auto mode are left alone; pieces and shapes given their own mode, or switched on, on the Equipped armor page are still fixed – both this save's settings and the shared file's. Stored in the shared file (`fixEnabled`), so it applies to every save. |
+| On/off key | Key for *Fix enabled* in game. **Set key** waits for the next key (Esc cancels); **Unbind** removes it, so only the checkbox switches the fix. Unbound by default. |
 | Hide the body under pieces (culling) | Master switch for hiding body triangles. |
 | Push pieces out of the body | Master switch for pushing armor outward. |
 | Outfit shapes in Auto mode | *Hide the body under them* or *Push them out*. Shapes given their own mode on the Equipped armor page keep it. |
-| Who is affected | *Player only*, *Player + selected actors*, or *All nearby actors*. |
+| Who is affected | *Player only*, *Player + selected actors* (actors set to **On**), or *All nearby actors* (except actors set to **Off**). Actors are set on the [Nearby actors page](#nearby-actors-page) or with the actor toggle key. |
 | Redo shapes other mods rebuild | Re-applies the fix after RaceMenu body morph updates, equipping, closing inventory-type menus and 3D updates. |
 | Check for silent rewrites every (s) | EXPERIMENTAL. Shown under *Redo shapes other mods rebuild*. Every this many seconds, the shapes this mod changed are checked for vertices another mod rewrote in place without any notice (for example RaceMenu versions without the shape callback updating body morphs). A lost push is put back. 0 = off. |
 | Update after body morph changes / Delay | Recomputes once morph updates have stopped for the delay. |
 | Refresh after loading a save | Seconds after a save loads before everyone handled is fully redone once (0 = off). |
 | Include the player | Whether the player is handled. |
-| Toggle key | DirectInput scan code (default 66 = F8). Aim at an actor and press it to add or remove them from *selected actors*. |
+| Actor toggle key | Default F8. Aim at an actor and press it to switch them between handled and not handled, in this save. **Set key** / **Unbind** as for the on/off key. |
 
 **Culling**
 
@@ -187,9 +191,30 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are two 
 | Off in Auto mode | `cape,cloak,hair,virtual,collar` | Auto shapes left alone entirely. |
 | Off in Auto mode: slots | `35,36,42` | Equipment slots left alone in Auto mode. Items that also use slot 32 are not excluded. |
 
+**Genital addons (Schlongs of Skyrim, The New Gentleman)**
+
+| Field | Default | Meaning |
+|---|---|---|
+| Genital addons: armor keywords | `SOS_Genitals,TNG_AddonMale,TNG_AddonFemale` | Keyword EditorIDs (exact, not case-sensitive) that mark an item as a genital addon. |
+| Genital addons: shape names | `MaleGenitals,Schlong` | Shape names (partial) treated as genital addons in any item. |
+| Use genital addons as body surface | Off | On: their skin shapes count as body, so nearby pieces are pushed off them (in their rest pose). They are never changed either way. |
+
 **Save and apply** writes the INI and reprocesses everyone. **Reapply now** reprocesses without saving.
 
-The bottom of the page lists selected actors and the latest result for each.
+The bottom of the page lists the actors set in this save (On or Off) and the latest result for each; **Remove** sets one back to Default.
+
+### Nearby actors page
+
+New in 1.1.0. Lists the people around the player and lets the fix be switched on or off for each of them. Only humanoid races are listed (races with the `ActorTypeNPC` keyword: the vanilla races, and modded or custom follower races built on them); creatures such as wolves and scamps wear no armor and are left out.
+
+- The page **scans once each time it is opened**. **Scan radius** (game units, about 70 per metre; default 3000) sets how far; press **Rescan** after changing it.
+- Each actor shows its distance, a **Fix** choice – *Default* (follows *Who is affected*), *On* or *Off* – whether it is handled now and where that comes from, and the latest result.
+- **Changes apply to:**
+  - **This save** – stored in the SKSE co-save.
+  - **All saves, this actor** – stored in the shared file under `actors`, by the actor's reference (`Plugin.esp|LocalID`), so the same NPC is set in every save.
+  - **All saves, every actor of this NPC** – stored under `actorBases`, by the base NPC: every actor made from it follows (all Whiterun Guards, the same bandit type spawned from a leveled list...).
+- **Which value wins:** this save, then the actor's shared entry, then its NPC's shared entry, then *Who is affected*. Under *Player only*, actor settings are kept but not used.
+- Actors created in game (summons, some spawns) have no stable key and can only be set per save. The player is always set with *Include the player*.
 
 ### Equipped armor page
 
@@ -314,7 +339,9 @@ This uses the Japanese font that comes with the game. The font choice applies to
 | Global settings | `Data/SKSE/Plugins/DynamicClippingFix.ini` | All saves |
 | Per-armor settings (shared) | `Data/SKSE/Plugins/DynamicClippingFix_Overrides.json` | All saves |
 | Per-armor settings (this save) | SKSE co-save (`.skse` next to the save) | One save |
-| Selected actors | SKSE co-save | One save |
+| Fix on/off (*Fix enabled*) | `Data/SKSE/Plugins/DynamicClippingFix_Overrides.json` | All saves |
+| Per-actor fix (shared) | `Data/SKSE/Plugins/DynamicClippingFix_Overrides.json` | All saves |
+| Per-actor fix (this save) | SKSE co-save | One save |
 | Glow, Show armor, painter pose | Nowhere – memory only | Until a save is loaded |
 
 **Which value wins** for an armor piece or shape:
@@ -334,7 +361,7 @@ Loading an older save that has no co-save data falls back to the shared file aut
 
 | Key | Default | Range / values |
 |---|---|---|
-| `Mode` | `1` | 0 player only · 1 player + selected · 2 all nearby |
+| `Mode` | `1` | 0 player only · 1 player + actors set On · 2 all nearby (except actors set Off) |
 | `IncludePlayer` | `1` | 0 / 1 |
 | `CullEnabled` | `1` | 0 / 1 |
 | `InflateEnabled` | `1` | 0 / 1 |
@@ -360,7 +387,12 @@ Loading an older save that has no co-save data falls back to the shared file aut
 | `UpdateOnMorphChange` | `1` | 0 / 1 |
 | `MorphUpdateDelay` | `1.00` | 0.2 – 10 seconds |
 | `PostLoadRefreshDelay` | `5.0` | 0 – 30 seconds (0 = off) |
-| `Hotkey` | `0x42` | DirectInput scan code (F8) |
+| `Hotkey` | `0x42` | actor toggle key, DirectInput scan code (F8); `0x00` = unbound |
+| `GlobalToggleHotkey` | `0x00` | key for *Fix enabled*; `0x00` = unbound |
+| `NearbyScanRadius` | `3000` | 100 – 20000 game units |
+| `GenitalAddonKeywords` | `SOS_Genitals,TNG_AddonMale,TNG_AddonFemale` | keyword EditorIDs, comma separated |
+| `GenitalAddonShapeNames` | `MaleGenitals,Schlong` | comma separated |
+| `GenitalAddonsAsBodySurface` | `0` | 0 / 1 |
 | `Language` | `en` | language code = translation file name |
 | `BodyShapeNames` | `3BA,BaseShape,CBBE,UBE,BHUNP,Body` | comma separated |
 | `IgnoreShapeNames` | `cape,cloak,hair,virtual,collar` | comma separated |
@@ -387,6 +419,13 @@ Distances are in Skyrim units (about 1.4 cm each).
 ```json
 {
   "version": 1,
+  "fixEnabled": true,
+  "actors": {
+    "Skyrim.esm|0A2C94": { "name": "Lydia", "fix": true }
+  },
+  "actorBases": {
+    "Skyrim.esm|01B3C6": { "name": "Whiterun Guard", "fix": false }
+  },
   "armors": {
     "Dark Elf Beastmaster.esp|000805": {
       "name": "Dark Elf Beastmaster - Top",
@@ -434,6 +473,8 @@ Distances are in Skyrim units (about 1.4 cm each).
 
 | Field | Meaning |
 |---|---|
+| `fixEnabled` | *Fix enabled* (top level; missing = on). |
+| `actors` / `actorBases` | Per-actor fix (`fix`: `true` / `false`), by the actor's reference or by its base NPC. `name` is for your reference only. |
 | `name` | Readable name, for your reference only. |
 | `mode` | Whole-piece mode: `Auto`, `Hide body`, `Push out`, `Off`. |
 | `enabled` | *Fix this piece*. |

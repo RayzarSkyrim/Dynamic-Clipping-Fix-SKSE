@@ -13,5 +13,8 @@ namespace DCF
 		extern bool buffersLoaded;
 
 		void __stdcall Render();
+
+		// processing status line in the menu language
+		std::string StatusText(const std::string& a_status);
 	}
 }

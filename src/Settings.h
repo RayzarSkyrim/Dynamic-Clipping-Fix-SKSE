@@ -4,10 +4,12 @@
 namespace DCF
 {
 
-	inline constexpr auto kVersionText = "1.0.4 (release)";
+	inline constexpr auto kVersionText = "1.1.0 (release)";
 	inline constexpr std::uint32_t kCosaveID = 'DCFX';
 	inline constexpr std::uint32_t kRecordSelected = 'SELA';
-	inline constexpr std::uint32_t kRecordVersion = 1;
+	inline constexpr std::uint32_t kRecordVersion = 1;    // old selected-actor list (read only: those actors become On)
+	inline constexpr std::uint32_t kRecordActors = 'ACTF';  // per-actor fix on/off
+	inline constexpr std::uint32_t kActorsVersion = 1;
 
 	// ---------------------------------------------------------------- settings
 
@@ -36,7 +38,9 @@ namespace DCF
 		float morphDelay = 1.0f;      // seconds after the last morph update
 		float postLoadDelay = 5.0f;   // seconds after a save is loaded before the one-time full refresh (0 = off)
 		float periodicCheck = 3.0f;   // seconds between checks for shapes rewritten without notice (0 = off)
-		int   hotkey = 0x42;          // F8 (DirectInput scan code)
+		int   hotkey = 0x42;          // F8 (DirectInput scan code); 0 = unbound
+		int   globalHotkey = 0;       // switches the whole fix on/off; 0 = unbound (menu only)
+		float nearbyRadius = 3000.0f; // Nearby actors page: scan radius in game units
 		std::string bodyNames = "3BA,BaseShape,CBBE,UBE,BHUNP,Body";
 		std::string ignoreNames = "cape,cloak,hair,virtual,collar";
 		// body shapes that are never used as the body surface pieces are pushed out of (or take bone
@@ -49,6 +53,12 @@ namespace DCF
 		// its direction in poses with the legs apart (independent of the bone weight matching above)
 		bool  crotchWeights = true;
 		std::string excludeSlots = "35,36,42";  // amulet, ring, circlet: Off in Auto mode
+		// genital addons (Schlongs of Skyrim, The New Gentleman): never changed, never used as body
+		// surface. Found by armor keyword (EditorID), SOS's genital armor list, TNG's skin slot 52,
+		// or shape name.
+		std::string genitalKeywords = "SOS_Genitals,TNG_AddonMale,TNG_AddonFemale";
+		std::string genitalNames = "MaleGenitals,Schlong";
+		bool        genitalSurface = false;  // still use their skin shapes as body surface (pieces pushed off them)
 		std::string language = "en";  // menu language: a file in Translations/DynamicClippingFix, or "en"
 		float limbCoverDistance = 1.5f;  // arms and legs: pieces must sit closer than this to hide them
 		float gapMargin = 1.0f;          // extra edge margin per unit of gap between piece and body
@@ -81,9 +91,18 @@ namespace DCF
 
 	Settings CopySettings();
 
-	// ---------------------------------------------------------------- selected actors
+	// ---------------------------------------------------------------- actors
+	// Per-actor fix setting, two layers like the armor settings:
+	//   save   - this save (co-save), by reference form ID: true = on, false = off
+	//   shared - DynamicClippingFix_Overrides.json: "actors" by reference ("Plugin.esp|LLLLLL") and
+	//            "actorBases" by base NPC, used by every save
+	// No entry anywhere: the actor follows "Who is affected".
 
-	extern std::mutex                   g_selLock;
-	extern std::set<RE::FormID>         g_selected;
+	extern std::mutex                        g_selLock;
+	extern std::map<RE::FormID, bool>        g_actorFix;  // save layer
 	extern std::map<RE::FormID, std::string> g_status;
+
+	// whole fix on/off (stored in the shared file). Off: Auto shapes are left alone; shapes and pieces
+	// given a mode or switched on in this save or the shared file are still handled.
+	extern std::atomic<bool> g_fixEnabled;
 }
