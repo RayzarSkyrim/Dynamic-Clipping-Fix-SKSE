@@ -22,6 +22,7 @@ namespace DCF
 		std::vector<Vec>                   localPush;        // inflate: what was added, per vertex
 		bool                               inPlace = false;  // push written into another mod's rebuild
 		std::uint64_t                      coverSig = 0;     // cull: which shapes were hiding the body
+		bool                               provisional = false;  // cull: from an early pass, the next normal pass computes it again
 		std::shared_ptr<const WeightPatch> weights;          // bone weights written into the shape (push out and hide-body pieces)
 	};
 
@@ -29,6 +30,7 @@ namespace DCF
 	{
 		std::vector<Modified> mods;
 		std::uint32_t         generation = 0;
+		std::uint32_t         jobGeneration = 0;  // the computation "busy" stands for
 		bool                  busy = false;
 		bool                  pending = false;
 		bool                  pendingForce = false;
@@ -81,7 +83,8 @@ namespace DCF
 
 	void SetTracked(RE::FormID a_id, bool a_tracked);
 
-	void RevertActor(RE::FormID a_id);
+	// Puts an actor's shapes back and drops its record. a_unloaded: its 3D is gone already.
+	void RevertActor(RE::FormID a_id, bool a_unloaded = false);
 
 	bool HasLightingShader(RE::BSGeometry* a_geom);
 	bool IsSkinShape(RE::BSGeometry* a_geom);
@@ -130,7 +133,10 @@ namespace DCF
 	std::vector<RE::BSGeometry*> FindBodies(const std::vector<RE::BSGeometry*>& a_skin, const std::vector<RE::BSGeometry*>& a_other,
 		const std::vector<std::string>& a_bodyNames, bool a_allowLargest);
 
-	std::vector<Candidate> Classify(RE::Actor* a_actor, const Settings& a_cfg, std::vector<ShapeEntry>* a_list = nullptr);
+	// a_log: filled with one line per worn piece, for the log.
+	std::vector<Candidate> Classify(RE::Actor* a_actor, const Settings& a_cfg, std::vector<ShapeEntry>* a_list = nullptr, std::vector<std::string>* a_log = nullptr);
+
+	extern std::unordered_map<RE::FormID, std::uint64_t> g_loggedShapes;
 
 	struct Job
 	{
@@ -140,7 +146,9 @@ namespace DCF
 		std::vector<Mesh> meshes;
 		std::vector<RawShape> raws;  // decoded into meshes on the worker thread
 		bool              refresh = false;
+		bool              quiet = false;  // per-shape details are not logged
 		std::uint64_t     coverSig = 0;
+		bool              early = false;  // armor was just taken off or swapped
 		std::unordered_set<std::uint32_t> keep;  // painted body vertex numbers never hidden (worn pieces)
 		std::uint32_t                     keepCount = 0;
 	};
@@ -200,9 +208,13 @@ namespace DCF
 
 	// a_force: rebuild shapes already changed (settings changed / reapply), from their originals.
 	// a_refresh: body morphs changed - shapes already changed are recomputed and updated in place.
-	void ProcessActor(RE::FormID a_id, bool a_force, bool a_refresh = false);
+	// a_early: armor was just taken off - only the hidden body triangles are brought up to date.
+	void ProcessActor(RE::FormID a_id, bool a_force, bool a_refresh = false, bool a_early = false);
 
 	void FinishJob(std::shared_ptr<Job> a_job);
+
+	// Any thread: hands a computed result to the main thread, which applies them spread over frames.
+	void QueueFinished(std::shared_ptr<Job> a_job);
 
 	// ---------------------------------------------------------------- scheduling
 

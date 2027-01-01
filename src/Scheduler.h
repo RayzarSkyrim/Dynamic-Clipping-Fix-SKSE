@@ -8,7 +8,9 @@ namespace DCF
 
 	struct Due
 	{
-		std::chrono::steady_clock::time_point when;
+		std::chrono::steady_clock::time_point when;   // when the pass runs
+		std::chrono::steady_clock::time_point last;   // what the latest request asked for
+		std::chrono::steady_clock::time_point first;  // when the waiting began
 		bool                                  force = false;
 	};
 
@@ -26,6 +28,18 @@ namespace DCF
 	void CheckAfterEvent(RE::FormID a_id);
 
 	void ScheduleVerify(RE::FormID a_id);
+
+	// Armor taken off: the body it hid is shown again soon, ahead of the normal pass.
+	void ScheduleEarly(RE::FormID a_id);
+
+	// Body armor put on: no early pass.
+	void CancelEarly(RE::FormID a_id);
+
+	// A loading screen closed: everything waiting waits the full time from now.
+	void RestartWaits();
+
+	// Another save is being loaded: nothing waiting belongs to it.
+	void ClearScheduled();
 
 	void MarkEvent(RE::FormID a_id);
 

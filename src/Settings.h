@@ -4,7 +4,7 @@
 namespace DCF
 {
 
-	inline constexpr auto kVersionText = "1.1.0 (release)";
+	inline constexpr auto kVersionText = "1.1.1 (release)";
 	inline constexpr std::uint32_t kCosaveID = 'DCFX';
 	inline constexpr std::uint32_t kRecordSelected = 'SELA';
 	inline constexpr std::uint32_t kRecordVersion = 1;    // old selected-actor list (read only: those actors become On)

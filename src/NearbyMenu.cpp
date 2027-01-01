@@ -44,18 +44,6 @@ namespace DCF
 			a_row.handled = IsEligible(a_actor, a_cfg);
 		}
 
-		// Humanoid races carry ActorTypeNPC (Skyrim.esm 0x013794). Modded races and custom follower
-		// races copy it from the vanilla race they are based on, so they are kept; creatures are not.
-		bool IsHumanoid(RE::Actor* a_actor)
-		{
-			auto* race = a_actor->GetRace();
-			if (!race) {
-				return false;
-			}
-			static auto* kw = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);
-			return kw ? race->HasKeyword(kw) : race->HasKeywordString("ActorTypeNPC");
-		}
-
 		// main thread
 		void Scan(float a_radius)
 		{

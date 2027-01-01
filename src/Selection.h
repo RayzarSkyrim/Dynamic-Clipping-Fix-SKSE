@@ -42,6 +42,9 @@ namespace DCF
 
 	void SetStatus(RE::FormID a_id, std::string a_text);
 
+	// Humanoid race: the ones the Nearby actors page lists, and "All nearby actors" handles.
+	bool IsHumanoid(RE::Actor* a_actor);
+
 	bool IsEligible(RE::Actor* a_actor, const Settings& a_cfg);
 
 	// global on/off; a_save writes the shared file

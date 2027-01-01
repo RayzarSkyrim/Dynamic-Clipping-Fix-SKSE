@@ -32,6 +32,10 @@ namespace DCF
 			if (!a_event || a_event->opening) {
 				return RE::BSEventNotifyControl::kContinue;
 			}
+			if (a_event->menuName == RE::LoadingMenu::MENU_NAME) {
+				RestartWaits();
+				return RE::BSEventNotifyControl::kContinue;
+			}
 			static const std::set<std::string_view> menus{ "InventoryMenu", "ContainerMenu", "LootMenu", "BarterMenu", "GiftMenu",
 				"FavoritesMenu", "RaceSex Menu", "TweenMenu", "MagicMenu" };
 			if (menus.contains(a_event->menuName.c_str())) {
@@ -73,15 +77,30 @@ namespace DCF
 				MarkEvent(a_event->actor->GetFormID());
 				Schedule(a_event->actor->GetFormID(), 1500);  // after the new 3D and its body morphs are in place
 				CheckAfterEvent(a_event->actor->GetFormID());  // pieces kept on may be rebuilt too
+				if (auto armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(a_event->baseObject)) {
+					// Body armor swaps the body shape itself: left to the normal pass. Other pieces put on
+					// don't stop the early pass of the one they replace: it counts them once attached.
+					const bool body = armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kBody);
+					if (a_event->equipped && body) {
+						CancelEarly(a_event->actor->GetFormID());
+					} else if (!a_event->equipped && !body && IsTracked(a_event->actor->GetFormID())) {
+						ScheduleEarly(a_event->actor->GetFormID());  // the body it hid is still attached
+					}
+				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
 		RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
 		{
-			if (a_event && a_event->loaded) {
-				MarkEvent(a_event->formID);
-				Schedule(a_event->formID, 1500);
+			// sent for every object in a cell, so actors are picked out here
+			if (a_event && (RE::TESForm::LookupByID<RE::Actor>(a_event->formID) || IsTracked(a_event->formID))) {
+				if (a_event->loaded) {
+					MarkEvent(a_event->formID);
+					Schedule(a_event->formID, 1500);
+				} else {
+					Schedule(a_event->formID, 500);  // drops the record and its mesh copies once the 3D is gone
+				}
 			}
 			return RE::BSEventNotifyControl::kContinue;
 		}

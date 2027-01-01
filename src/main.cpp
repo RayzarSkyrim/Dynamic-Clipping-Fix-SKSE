@@ -1,4 +1,4 @@
-// Dynamic Clipping Fix 1.1.0 (release)
+// Dynamic Clipping Fix 1.1.1 (release)
 //
 // Reduces clipping between bodies and outfits at runtime, per armor shape:
 //  - Hide body (culling): body triangles covered by the shape are hidden, keeping a margin of
@@ -19,7 +19,7 @@
 #include "DCF.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 1, 0, 0 },
+	.Version = REL::Version{ 1, 1, 1, 0 },
 	.Name = "DynamicClippingFix"sv,
 	.Author = "RayzarSkyrim"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -370,6 +370,18 @@ namespace DCF
 		g_status[a_id] = std::move(a_text);
 	}
 
+	// Humanoid races carry ActorTypeNPC (Skyrim.esm 0x013794). Modded races and custom follower
+	// races copy it from the vanilla race they are based on, so they are kept; creatures are not.
+	bool IsHumanoid(RE::Actor* a_actor)
+	{
+		auto* race = a_actor->GetRace();
+		if (!race) {
+			return false;
+		}
+		static auto* kw = RE::TESForm::LookupByID<RE::BGSKeyword>(0x00013794);
+		return kw ? race->HasKeyword(kw) : race->HasKeywordString("ActorTypeNPC");
+	}
+
 	bool IsEligible(RE::Actor* a_actor, const Settings& a_cfg)
 	{
 		if (!a_actor) {
@@ -384,7 +396,7 @@ namespace DCF
 		if (auto r = ResolveActorFix(a_actor); r.on) {
 			return *r.on;  // set on or off for this actor (this save, or shared)
 		}
-		return a_cfg.mode == 2;
+		return a_cfg.mode == 2 && IsHumanoid(a_actor);  // animals and creatures wear no armor
 	}
 
 	void SetFixEnabled(bool a_on, bool a_announce)
@@ -876,13 +888,16 @@ namespace DCF
 		case SKSE::MessagingInterface::kPreLoadGame:
 			Highlight::Clear();  // glow boxes are never carried into another save
 			Paint::g_poseReset = true;  // painter pose belongs to this session only
+			ClearScheduled();
 			SKSE::GetTaskInterface()->AddTask([]() {
 				for (auto& [id, st] : g_states) {
+					SetTracked(id, false);
 					for (auto& m : st.mods) {
 						BuryMod(m);
 					}
 				}
 				g_states.clear();
+				g_loggedShapes.clear();
 			});
 			break;
 		case SKSE::MessagingInterface::kSaveGame:

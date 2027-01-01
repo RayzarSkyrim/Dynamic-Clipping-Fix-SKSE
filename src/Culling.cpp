@@ -157,7 +157,9 @@ namespace DCF
 				++body.changed;
 			}
 		}
-		logger::info("  '{}': {} of {} body points covered, {} triangles to hide (grid max {} per cell)", body.name, nCovered, w.pos.size(),
-			body.changed, grid.MaxCell());
+		if (!t_quiet) {
+			logger::info("  '{}': {} of {} body points covered, {} triangles to hide (grid max {} per cell)", body.name, nCovered, w.pos.size(),
+				body.changed, grid.MaxCell());
+		}
 	}
 }

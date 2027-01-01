@@ -1,6 +1,6 @@
 # Dynamic Clipping Fix
 
-**Version 1.1.0 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
+**Version 1.1.1 (release)** · SKSE plugin for Skyrim Special Edition / Anniversary Edition · by RayzarSkyrim
 
 Dynamic Clipping Fix reduces clipping between bodies and the armor and clothing worn over them, at runtime, for whatever body shape the character currently has. It works with body morphs (OBody, RaceMenu sliders and other morph mods) and recomputes when the body changes.
 
@@ -80,6 +80,8 @@ The `Translations` folder is optional: without it the menus are in English. See 
 6. A few seconds after a save is loaded (5 by default, adjustable), every handled actor is fully redone once more, after body morphs and late equipment have settled.
 7. **(EXPERIMENTAL)** Some mods update a shape's vertices in place instead of rebuilding it, which wipes the push without any notice. Pushed shapes are checked for this whenever a rebuild is reported, and every few seconds (3 by default, adjustable); a lost push is put back, and a refresh never subtracts a push that is no longer there, so pieces no longer sink into the body and pop back out after a morph update.
 8. **Bone weights (EXPERIMENTAL, optional, off by default):** pieces can also take the body's bone weights where they sit close to it, so they move with the body in animations instead of drifting into it (see [Bone weight matching](#bone-weight-matching)).
+9. The player is always handled at once. Other actors are started one after another, with at most three being computed at the same time, so entering a busy place with *All nearby actors* on spreads the work over a few seconds instead of one frame. When an actor unloads, its mesh copies are released.
+10. When a piece of armor that hides the body is taken off, or swapped for another piece, the hidden body is brought up to date after a fraction of a second (not for body armor, which replaces the body shape itself). Everything else waits until the new shapes and morphs have settled (1.5 seconds after the last change, and never held back longer than about 3 seconds by further changes). After a loading screen the wait starts when the screen closes.
 
 **Shapes that are never touched**, whatever their mode, the name lists or the settings files say. They are not listed on the Equipped armor page, and the log names them on each slot's line:
 
@@ -139,7 +141,7 @@ Open **SKSE Menu Framework** and choose **Dynamic Clipping Fix**. There are thre
 | Hide the body under pieces (culling) | Master switch for hiding body triangles. |
 | Push pieces out of the body | Master switch for pushing armor outward. |
 | Outfit shapes in Auto mode | *Hide the body under them* or *Push them out*. Shapes given their own mode on the Equipped armor page keep it. |
-| Who is affected | *Player only*, *Player + selected actors* (actors set to **On**), or *All nearby actors* (except actors set to **Off**). Actors are set on the [Nearby actors page](#nearby-actors-page) or with the actor toggle key. |
+| Who is affected | *Player only*, *Player + selected actors* (actors set to **On**), or *All nearby actors* (every humanoid NPC, except actors set to **Off**; animals and creatures are only handled when set to **On** with the actor toggle key). Actors are set on the [Nearby actors page](#nearby-actors-page) or with the actor toggle key. |
 | Redo shapes other mods rebuild | Re-applies the fix after RaceMenu body morph updates, equipping, closing inventory-type menus and 3D updates. |
 | Check for silent rewrites every (s) | EXPERIMENTAL. Shown under *Redo shapes other mods rebuild*. Every this many seconds, the shapes this mod changed are checked for vertices another mod rewrote in place without any notice (for example RaceMenu versions without the shape callback updating body morphs). A lost push is put back. 0 = off. |
 | Update after body morph changes / Delay | Recomputes once morph updates have stopped for the delay. |
@@ -502,7 +504,7 @@ All fields are optional; anything missing uses the default.
 
 ## Troubleshooting
 
-**Log file:** `Documents/My Games/Skyrim Special Edition/SKSE/DynamicClippingFix.log`. Each pass lists the body, every shape and what happened to it (triangles hidden, vertices pushed, or why something was skipped).
+**Log file:** `Documents/My Games/Skyrim Special Edition/SKSE/DynamicClippingFix.log`. The first pass on an actor lists the body, every shape and what happened to it (triangles hidden, vertices pushed, or why something was skipped). Later passes list this again only when the worn pieces or how they are handled changed (for the player also when settings change); otherwise just the summary is logged.
 
 | Problem | Try |
 |---|---|

@@ -207,19 +207,34 @@ namespace DCF
 		}
 	}
 
-	void RevertActor(RE::FormID a_id)
+	// Never repeats, so a result computed for a dropped record can't match a later one.
+	std::uint32_t NextGeneration()
 	{
+		static std::uint32_t generation = 0;  // main thread only
+		return ++generation;
+	}
+
+	void RevertActor(RE::FormID a_id, bool a_unloaded)
+	{
+		SetTracked(a_id, false);
 		auto it = g_states.find(a_id);
 		if (it == g_states.end()) {
 			return;
 		}
 		for (auto& m : it->second.mods) {
-			RevertMod(m);
+			Unpublish(m.geom.get());
+			// the 3D is gone and only this record still holds the shape: nothing to put back
+			if (!a_unloaded || !m.geom || m.geom->GetRefCount() > 1) {
+				RevertMod(m);
+			}
 			BuryMod(m);
 		}
-		it->second.mods.clear();
-		++it->second.generation;
-		SetTracked(a_id, false);
+		if (!it->second.busy) {
+			g_states.erase(it);
+			return;
+		}
+		it->second.mods.clear();  // a computation is running: FinishJob drops the record
+		it->second.generation = NextGeneration();
 	}
 
 	bool HasLightingShader(RE::BSGeometry* a_geom)
@@ -362,7 +377,10 @@ namespace DCF
 		return sosList && sosList->HasForm(armor);
 	}
 
-	std::vector<Candidate> Classify(RE::Actor* a_actor, const Settings& a_cfg, std::vector<ShapeEntry>* a_list)
+	// Shapes an actor's details were last logged for: they are logged again only when those change.
+	std::unordered_map<RE::FormID, std::uint64_t> g_loggedShapes;  // main thread only
+
+	std::vector<Candidate> Classify(RE::Actor* a_actor, const Settings& a_cfg, std::vector<ShapeEntry>* a_list, std::vector<std::string>* a_log)
 	{
 		std::vector<Candidate> out;
 		const auto&            biped = a_actor->GetBiped(false);
@@ -451,7 +469,7 @@ namespace DCF
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
 
-			if (!t_quiet) {
+			if (a_log) {
 				std::string skipped;
 				if (!unlit.empty()) {
 					skipped = std::format(", {} skipped (no lighting shader):", unlit.size());
@@ -480,8 +498,8 @@ namespace DCF
 				if (!genitalSurface.empty()) {
 					skipped += std::format(", {} genital addon shape(s) used as body surface only", genitalSurface.size());
 				}
-				logger::info("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes{}", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
-					obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size(), skipped);
+				a_log->push_back(std::format("  slot {} {}: '{}' [{:08X}], {} skin + {} other shapes{}", i + 30, hasBody ? "(body)" : isSkin ? "(skin)" : "",
+					obj.item ? obj.item->GetName() : "", obj.item ? obj.item->GetFormID() : 0, skinShapes.size(), otherShapes.size(), skipped));
 			}
 
 			// the largest-skin-shape fallback only for the slot 32 attachment itself, so a hands or
@@ -752,24 +770,34 @@ namespace DCF
 
 	// a_force: rebuild shapes already changed (settings changed / reapply), from their originals.
 	// a_refresh: body morphs changed - shapes already changed are recomputed and updated in place.
-	void ProcessActor(RE::FormID a_id, bool a_force, bool a_refresh)
+	// a_early: armor was just taken off - only the hidden body triangles are brought up to date; the
+	// normal pass does everything else once things have settled.
+	void ProcessActor(RE::FormID a_id, bool a_force, bool a_refresh, bool a_early)
 	{
 		auto       actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
 		const auto cfg = CopySettings();
-		auto&      state = g_states[a_id];
-		if (!actor || !actor->Is3DLoaded() || !IsEligible(actor, cfg)) {
-			RevertActor(a_id);
+		const bool loaded = actor && actor->Is3DLoaded();
+		if (!loaded || !IsEligible(actor, cfg)) {
+			TakeEventReset(a_id);
+			RevertActor(a_id, !loaded);
 			if (actor && !IsEligible(actor, cfg)) {
 				SetStatus(a_id, "off");
 			}
 			return;
 		}
+		if (a_early) {
+			auto it = g_states.find(a_id);
+			if (it == g_states.end() || it->second.mods.empty()) {
+				return;
+			}
+		}
+		auto& state = g_states[a_id];
 		if (state.busy) {
 			state.pending = true;
 			state.pendingForce |= a_force;
 			return;
 		}
-		if (TakeEventReset(a_id)) {
+		if (!a_early && TakeEventReset(a_id)) {
 			state.redos = 0;
 			state.retries = 0;
 		}
@@ -780,9 +808,34 @@ namespace DCF
 			bool prev;
 			explicit QuietScope(bool a_q) : prev(t_quiet) { t_quiet = a_q; }
 			~QuietScope() { t_quiet = prev; }
-		} quiet(a_refresh);
+		} quiet(a_refresh || a_early);
 		const auto morphHash = MorphHash(actor);
-		auto       cands = Classify(actor, cfg);
+		std::vector<std::string> slotLines;
+		auto                     cands = Classify(actor, cfg, nullptr, t_quiet ? nullptr : &slotLines);
+		if (!t_quiet) {
+			// the same pieces handled the same way as last time: only the summary lines are logged
+			std::uint64_t sig = cands.size();
+			for (auto& line : slotLines) {
+				sig = HashMix(sig, std::hash<std::string>{}(line));
+			}
+			for (auto& c : cands) {
+				sig = HashMix(sig, std::hash<std::string_view>{}(c.geom->name.c_str()) ^ static_cast<std::uint64_t>(c.role));
+			}
+			auto [logged, added] = g_loggedShapes.try_emplace(a_id, sig);
+			if (added || logged->second != sig || (a_force && actor->IsPlayerRef())) {
+				logged->second = sig;
+				for (auto& line : slotLines) {
+					logger::info("{}", line);
+				}
+			} else {
+				t_quiet = true;  // until this pass ends
+			}
+		}
+		if (a_early && std::none_of(state.mods.begin(), state.mods.end(), [&](const Modified& m) {
+				return m.role == Role::kCullBody && std::any_of(cands.begin(), cands.end(), [&](const Candidate& c) { return c.geom == m.geom.get(); });
+			})) {
+			return;  // the body itself was swapped (or hides nothing): left to the normal pass
+		}
 
 		// Records for shapes that are gone (unequipped) are dropped; shapes that are still
 		// attached but should no longer be changed are restored.
@@ -812,9 +865,11 @@ namespace DCF
 
 		auto job = std::make_shared<Job>();
 		job->actor = a_id;
-		job->generation = ++state.generation;
+		job->generation = state.generation = NextGeneration();
 		job->cfg = cfg;
 		job->refresh = a_refresh;
+		job->quiet = t_quiet;
+		job->early = a_early;
 		{
 			// which shapes hide the body: when this changes (a piece equipped or removed), the
 			// hidden area is recomputed even though the body itself is unchanged
@@ -869,9 +924,12 @@ namespace DCF
 			if (c.role == Role::kInflate && !cfg.inflateEnabled) {
 				continue;
 			}
-			auto  skin = c.geom->GetGeometryRuntimeData().skinInstance.get();
-			auto  current = skin->skinPartition.get();
 			auto* mod = FindMod(state, c.geom);
+			if (a_early && !(c.role == Role::kCover || (c.role == Role::kCullBody && mod))) {
+				continue;  // only the body already changed and what covers it
+			}
+			auto skin = c.geom->GetGeometryRuntimeData().skinInstance.get();
+			auto current = skin->skinPartition.get();
 			RE::NiSkinPartition*    base = current;
 			const std::vector<Vec>* minus = nullptr;     // push already in the shape, taken off when reading
 			const Modified*         restoreIdx = nullptr;  // culled shape read with its hidden triangles put back
@@ -881,12 +939,14 @@ namespace DCF
 			if (c.role == Role::kCover && c.weights) {
 				// a hide-body piece: only its bone weights change. Done once; a rebuild by another mod
 				// gets them back from Verify.
-				matchThis = !mod || current == mod->original.get();
+				matchThis = !a_early && (!mod || current == mod->original.get());
 			}
 			if (Modifies(c.role)) {
 				if (mod) {
 					if (current == mod->ours.get()) {
-						const bool coversChanged = c.role == Role::kCullBody && mod->coverSig != job->coverSig;
+						// after an early pass the covers may be the same ones, but their morphs weren't in place yet
+						const bool coversChanged = c.role == Role::kCullBody &&
+						                           (mod->coverSig != job->coverSig || (mod->provisional && !a_early));
 						if ((a_refresh || coversChanged) && mod->role == c.role && CanRefresh(*mod)) {
 							refreshThis = true;
 							if (c.role == Role::kInflate) {
@@ -897,7 +957,7 @@ namespace DCF
 							}
 						} else {
 							++alreadyDone;  // changed earlier and still ours: nothing to do
-							if (c.role == Role::kCullBody && CanRefresh(*mod)) {
+							if (!a_early && c.role == Role::kCullBody && CanRefresh(*mod)) {
 								role = Role::kReference;  // still the body surface for pushing other pieces
 								restoreIdx = mod;
 							} else {
@@ -960,11 +1020,11 @@ namespace DCF
 			}
 		}
 
-		if (morphHash) {
+		if (morphHash && !a_early) {
 			state.morphHash = morphHash;
 		}
 		if (toChange == 0) {
-			if (a_refresh) {
+			if (a_refresh || a_early) {
 				return;
 			}
 			if (alreadyDone == 0) {
@@ -973,6 +1033,7 @@ namespace DCF
 			return;
 		}
 		state.busy = true;
+		state.jobGeneration = job->generation;
 		const auto snapMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 		if (a_refresh) {
 			logger::info("{:08X} '{}': body morphs changed - {} shape(s) recomputed ({} captured in {:.1f} ms)", a_id, actor->GetDisplayFullName(),
@@ -983,7 +1044,7 @@ namespace DCF
 		}
 
 		std::thread([job]() {
-			t_quiet = job->refresh;
+			t_quiet = job->quiet;
 			const auto                 t1 = std::chrono::steady_clock::now();
 			// decode the copies taken on the main thread
 			job->meshes.reserve(job->raws.size());
@@ -1110,13 +1171,17 @@ namespace DCF
 				logger::info("{:08X}: decoded in {:.1f} ms, computed in {:.1f} ms in the background{}", job->actor, decodeMs, ms - decodeMs,
 					fromCache ? std::format(" ({} shapes from cache)", fromCache) : "");
 			}
-			SKSE::GetTaskInterface()->AddTask([job]() { FinishJob(job); });
+			QueueFinished(job);
 		}).detach();
 	}
 
 	void FinishJob(std::shared_ptr<Job> a_job)
 	{
-		auto& state = g_states[a_job->actor];
+		auto found = g_states.find(a_job->actor);
+		if (found == g_states.end() || !found->second.busy || found->second.jobGeneration != a_job->generation) {
+			return;  // computed for a record dropped meanwhile (another save was loaded)
+		}
+		auto& state = found->second;
 		state.busy = false;
 		auto actor = RE::TESForm::LookupByID<RE::Actor>(a_job->actor);
 		const bool stale = state.generation != a_job->generation || !actor || !actor->Is3DLoaded();
@@ -1141,6 +1206,7 @@ namespace DCF
 						PublishMod(*mod);
 					} else {
 						mod->coverSig = a_job->coverSig;
+						mod->provisional = a_job->early;
 					}
 					++refreshed;
 					++shapes;
@@ -1173,6 +1239,7 @@ namespace DCF
 				mod->adopted = false;
 				mod->culledRefs = m.culledRefs;
 				mod->coverSig = a_job->coverSig;
+				mod->provisional = a_job->early;
 				mod->samples = m.samples;
 				mod->localPush = std::move(m.localPush);
 				mod->inPlace = false;
@@ -1181,6 +1248,9 @@ namespace DCF
 				++shapes;
 				(m.role == Role::kCullBody ? culled : inflated) += m.changed;
 				const auto weightText = m.weightChanged ? std::format(", bone weights matched on {} vertices", m.weightChanged) : std::string();
+				if (a_job->quiet) {
+					continue;  // the summary below says it
+				}
 				if (weightsOnly) {
 					logger::info("  '{}': bone weights matched on {} vertices ({:.0f} ms)", m.name, m.weightChanged, m.ms);
 				} else {
@@ -1197,7 +1267,7 @@ namespace DCF
 				}
 			} else {
 				SetStatus(a_job->actor, text);
-				logger::info("{:08X}: {}", a_job->actor, text);
+				logger::info("{:08X}: {}{}", a_job->actor, a_job->early ? "quick update: " : "", text);
 			}
 			if (shapes > refreshed) {
 				ScheduleVerify(a_job->actor);
@@ -1215,6 +1285,8 @@ namespace DCF
 			const bool force = state.pendingForce;
 			state.pending = state.pendingForce = false;
 			Schedule(a_job->actor, state.retries ? 1500 : 200, force);
+		} else if (stale && state.mods.empty()) {
+			g_states.erase(found);  // unloaded or switched off while computing
 		}
 	}
 
@@ -1266,6 +1338,13 @@ namespace DCF
 	{
 		auto it = g_states.find(a_id);
 		if (it == g_states.end() || it->second.busy) {
+			return;
+		}
+		if (auto actor = RE::TESForm::LookupByID<RE::Actor>(a_id); !actor || !actor->Is3DLoaded()) {
+			RevertActor(a_id, true);  // unloaded: the mesh copies are let go
+			if (actor) {
+				Schedule(a_id, 1500);  // in case the 3D is only being rebuilt
+			}
 			return;
 		}
 		auto&         st = it->second;
